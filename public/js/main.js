@@ -1315,7 +1315,10 @@ function updateRemotes(dt) {
     if (r.model.arms) r.model.arms.rotation.x = pitch;
     const crouchTarget = pa.c ? PLAYER.crouchHeight / PLAYER.height : 1;
     r.crouch += (crouchTarget - r.crouch) * Math.min(1, dt * 12);
-    if (r.model.body) r.model.body.scale.y = r.crouch;
+    const cr = PLAYER.crouchHeight / PLAYER.height;
+    if (r.model.setCrouch) r.model.setCrouch(Math.max(0, Math.min(1, (1 - r.crouch) / (1 - cr))));
+    else if (r.model.body) r.model.body.scale.y = r.crouch;
+    if (r.model.setIdle) r.model.setIdle(performance.now() / 1000 + p.i * 0.37);
     const wkey = p.w + ':' + (p.wr || 'factory');
     if (wkey !== r.wkey) { r.wkey = wkey; r.model.setWeapon(p.w, p.wr || 'factory'); }
     if (r.model.bomb) r.model.bomb.visible = !!p.b;
@@ -1329,12 +1332,16 @@ function updateRemotes(dt) {
     if (!alive && r.alive) r.deadT = 0;
     if (!alive) {
       r.deadT += dt;
-      root.rotation.x = -Math.min(1, r.deadT * 3) * Math.PI / 2 * 0.95;
-      root.position.y = ny + 0.2;
+      if (r.model.setDead) r.model.setDead(Math.min(1, r.deadT * 1.6));
+      else {
+        root.rotation.x = -Math.min(1, r.deadT * 3) * Math.PI / 2 * 0.95;
+        root.position.y = ny + 0.2;
+      }
       root.visible = r.deadT < 5;
     } else {
       root.rotation.x = 0;
       root.visible = true;
+      if (r.deadT > 0) { r.deadT = 0; if (r.model.setDead) r.model.setDead(0); }
     }
     r.alive = alive;
     r.tag.visible = alive && !!S.team && p.tm === S.team;

@@ -504,7 +504,13 @@ const namedTexCache = new Map();
 function namedTex(name) {
   let t = namedTexCache.get(name);
   if (t) return t;
-  if (name.startsWith('wrapE:')) t = wrapEmissiveTexture(name.slice(6));
+  if (name.startsWith('n:') || name.startsWith('r:')) {
+    const kind = name.slice(2);
+    t = new THREE.CanvasTexture(name[0] === 'n' ? normalCanvas(kind) : roughCanvas(kind));
+    t.colorSpace = THREE.NoColorSpace;
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.anisotropy = 4;
+  } else if (name.startsWith('wrapE:')) t = wrapEmissiveTexture(name.slice(6));
   else if (name.startsWith('wrap:')) t = wrapTexture(name.slice(5));
   else if (name === 'cane') {
     const S = 64, c = makeCanvas(S, S), g = c.getContext('2d');
@@ -563,8 +569,123 @@ function namedTex(name) {
   return t;
 }
 
+// ------------------------------------------------------------------ procedurální normálové mapy
+const NM_SIZE = 128;
+function tileNoise(S, cells, seed) {
+  const rnd = rng(seed);
+  const g = [];
+  for (let i = 0; i < cells * cells; i++) g.push(rnd());
+  const at = (i, j) => g[(((j % cells) + cells) % cells) * cells + (((i % cells) + cells) % cells)];
+  return (x, y) => {
+    const fx = (x / S) * cells, fy = (y / S) * cells;
+    const i = Math.floor(fx), j = Math.floor(fy);
+    const u = fx - i, v = fy - j;
+    const su = u * u * (3 - 2 * u), sv = v * v * (3 - 2 * v);
+    return (at(i, j) * (1 - su) + at(i + 1, j) * su) * (1 - sv) + (at(i, j + 1) * (1 - su) + at(i + 1, j + 1) * su) * sv;
+  };
+}
+
+const heightCache = new Map();
+function heightField(kind) {
+  if (heightCache.has(kind)) return heightCache.get(kind);
+  const S = NM_SIZE;
+  const h = new Float32Array(S * S);
+  if (kind === 'fur') {
+    // krátké chlupy – tahy na plátně, pak jas jako výška
+    const c = makeCanvas(S, S), g = c.getContext('2d');
+    g.fillStyle = '#808080'; g.fillRect(0, 0, S, S);
+    const rnd = rng(404);
+    g.lineCap = 'round';
+    for (let i = 0; i < 1400; i++) {
+      const x = rnd() * S, y = rnd() * S, l = 5 + rnd() * 9, a = Math.PI / 2 + (rnd() - 0.5) * 0.7;
+      const v = (rnd() * 255) | 0;
+      g.strokeStyle = `rgba(${v},${v},${v},0.55)`;
+      g.lineWidth = 0.8 + rnd() * 1.2;
+      wrapDraw(S, (ox, oy) => {
+        g.beginPath(); g.moveTo(x + ox, y + oy); g.lineTo(x + ox + Math.cos(a) * l, y + oy + Math.sin(a) * l); g.stroke();
+      });
+    }
+    const d = g.getImageData(0, 0, S, S).data;
+    for (let i = 0; i < S * S; i++) h[i] = d[i * 4] / 255;
+  } else {
+    const n1 = tileNoise(S, 8, 11), n2 = tileNoise(S, 32, 12), n3 = tileNoise(S, 64, 13);
+    for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+      let v = 0.5;
+      if (kind === 'fabric') {
+        // keprová vazba
+        const cell = (Math.floor(x / 4) + Math.floor(y / 4)) % 2;
+        v = cell ? Math.sin(Math.PI * ((y % 4) + 0.5) / 4) : Math.sin(Math.PI * ((x % 4) + 0.5) / 4);
+        v = 0.25 + v * 0.5 + (n2(x, y) - 0.5) * 0.3 + (n1(x, y) - 0.5) * 0.25;
+      } else if (kind === 'knit') {
+        const cx = x % 8, cy = y % 8;
+        const side = cx < 4 ? cx : 7 - cx;
+        v = 0.3 + 0.5 * Math.sin(Math.PI * ((cy + side * 0.8) % 8) / 8) + (n3(x, y) - 0.5) * 0.2;
+      } else if (kind === 'wrinkle') {
+        const w = Math.sin(((y + 22 * n1(x, y) + 6 * n2(x, y)) / S) * TAU * 9);
+        v = 0.5 + 0.3 * w * Math.max(0, n2(x, y) * 1.6 - 0.35) + (n3(x, y) - 0.5) * 0.45 + (n1(x, y) - 0.5) * 0.3;
+      } else if (kind === 'leather') {
+        v = n2(x, y) * 0.55 + n3(x, y) * 0.45;
+      } else if (kind === 'skin') {
+        v = 0.5 + (n3(x, y) - 0.5) * 0.6 + (n1(x, y) - 0.5) * 0.2;
+      }
+      h[y * S + x] = v;
+    }
+  }
+  heightCache.set(kind, h);
+  return h;
+}
+
+const NM_STRENGTH = { fabric: 3, knit: 3, fur: 4, wrinkle: 3.5, leather: 2.5, skin: 1.5 };
+function normalCanvas(kind) {
+  const S = NM_SIZE, h = heightField(kind);
+  const c = makeCanvas(S, S), g = c.getContext('2d');
+  const img = g.createImageData(S, S);
+  const k = NM_STRENGTH[kind] || 2;
+  const H = (x, y) => h[((y + S) % S) * S + ((x + S) % S)];
+  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+    const dx = (H(x + 1, y) - H(x - 1, y)) * k, dy = (H(x, y + 1) - H(x, y - 1)) * k;
+    const l = Math.hypot(dx, dy, 1);
+    const i = (y * S + x) * 4;
+    img.data[i] = ((-dx / l) * 0.5 + 0.5) * 255;
+    img.data[i + 1] = ((dy / l) * 0.5 + 0.5) * 255;
+    img.data[i + 2] = ((1 / l) * 0.5 + 0.5) * 255;
+    img.data[i + 3] = 255;
+  }
+  g.putImageData(img, 0, 0);
+  return c;
+}
+
+function roughCanvas(kind) {
+  const S = NM_SIZE, h = heightField(kind);
+  const c = makeCanvas(S, S), g = c.getContext('2d');
+  const img = g.createImageData(S, S);
+  for (let i = 0; i < S * S; i++) {
+    const v = (0.72 + 0.28 * (1 - h[i])) * 255;
+    img.data[i * 4] = img.data[i * 4 + 1] = img.data[i * 4 + 2] = v;
+    img.data[i * 4 + 3] = 255;
+  }
+  g.putImageData(img, 0, 0);
+  return c;
+}
+
+// Textura s vlastním opakováním (sdílí obrázek se základní texturou).
+function texRep(name, rep) {
+  const r = Array.isArray(rep) ? rep : [rep || 1, rep || 1];
+  const key = name + '@' + r[0] + ',' + r[1];
+  let t = namedTexCache.get(key);
+  if (t) return t;
+  const base = namedTex(name);
+  t = base.clone();
+  t.repeat.set(r[0], r[1]);
+  t.needsUpdate = true;
+  namedTexCache.set(key, t);
+  return t;
+}
+
 // ------------------------------------------------------------------ materiály
-// spec: { color, r (roughness), mt (metalness), tex, emissive, ei, emTex, flat, env, glow, side, op }
+// spec: { color, r (roughness), mt (metalness), tex, emissive, ei, emTex, flat, env, glow, side, op,
+//         nrm (normálová mapa), ns (síla), rmap (mapa drsnosti), rep ([u,v] opakování), vc (barvy vrcholů),
+//         sheen, sheenC, sheenR (samet/srst – MeshPhysicalMaterial) }
 const matCache = new Map();
 function getMat(spec, lite = false) {
   const key = (lite ? 'L' : 'S') + JSON.stringify(spec);
@@ -580,8 +701,20 @@ function getMat(spec, lite = false) {
     if (spec.flat) p.flatShading = true;
     if (spec.side) p.side = THREE.DoubleSide;
     if (spec.op !== undefined) { p.transparent = true; p.opacity = spec.op; p.depthWrite = false; }
+    if (spec.vc) p.vertexColors = true;
+    if (!lite && spec.nrm) {
+      p.normalMap = texRep('n:' + spec.nrm, spec.rep);
+      const ns = spec.ns ?? 1;
+      p.normalScale = new THREE.Vector2(ns, ns);
+    }
+    if (!lite && spec.rmap) p.roughnessMap = texRep('r:' + spec.rmap, spec.rep);
     if (lite) m = new THREE.MeshLambertMaterial(p);
-    else {
+    else if (spec.sheen) {
+      m = new THREE.MeshPhysicalMaterial({
+        ...p, roughness: spec.r ?? 0.75, metalness: spec.mt ?? 0,
+        sheen: spec.sheen, sheenColor: new THREE.Color(spec.sheenC ?? spec.color ?? 0xffffff), sheenRoughness: spec.sheenR ?? 0.5,
+      });
+    } else {
       m = new THREE.MeshStandardMaterial({ ...p, roughness: spec.r ?? 0.75, metalness: spec.mt ?? 0 });
       if (spec.env) { m.envMap = namedTex('env'); m.envMapIntensity = spec.env; }
     }
@@ -738,14 +871,19 @@ function taperTube(points, r0, r1, tubular = 16, radial = 7, ridge = 0) {
 function mergeGeos(list, dispose = true) {
   const parts = list.map((g) => (g.index ? g.toNonIndexed() : g));
   const out = new THREE.BufferGeometry();
-  for (const [k, sz] of [['position', 3], ['normal', 3], ['uv', 2]]) {
+  const attrs = [['position', 3], ['normal', 3], ['uv', 2]];
+  if (parts.every((g) => g.attributes.color)) attrs.push(['color', 3]);
+  for (const [k, sz] of attrs) {
     let total = 0;
     for (const g of parts) total += g.attributes[k] ? g.attributes[k].count * sz : g.attributes.position.count * sz;
     const arr = new Float32Array(total);
     let o = 0;
     for (const g of parts) {
       const a = g.attributes[k];
-      if (a) arr.set(a.array, o);
+      if (a) {
+        if (a.itemSize === sz) arr.set(a.array, o);
+        else for (let i = 0; i < a.count; i++) for (let c = 0; c < sz; c++) arr[o + i * sz + c] = c < a.itemSize ? a.array[i * a.itemSize + c] : 1;
+      }
       o += g.attributes.position.count * sz;
     }
     out.setAttribute(k, new THREE.BufferAttribute(arr, sz));
@@ -1223,6 +1361,7 @@ export function makeWeaponModel(key, wrapId = 'factory', opts = {}) {
 
 // ------------------------------------------------------------------ postavy
 const PM = (color, r = 0.85, extra = {}) => ({ color, r, ...extra });
+const hexLerp = (a, b, t) => '#' + new THREE.Color(a).lerp(new THREE.Color(b), t).getHexString();
 
 function addMesh(parent, geo, spec, lite, pos = null, rot = null, scale = null, name = null) {
   const m = new THREE.Mesh(geo, getMat(spec, lite));
@@ -1235,7 +1374,7 @@ function addMesh(parent, geo, spec, lite, pos = null, rot = null, scale = null, 
   return m;
 }
 
-// Geometrie postav – sdílené.
+// Geometrie postav – sdílené (klíč obsahuje kvalitu).
 const geoCache = new Map();
 function G(key, fn) {
   let g = geoCache.get(key);
@@ -1243,7 +1382,25 @@ function G(key, fn) {
   return g;
 }
 
-const UPPER = 0.29, LOWER = 0.28;
+// Materiály postav.
+function clothS(color, lite, rep = [10, 8], extra = {}) {
+  return { color, r: 0.92, nrm: 'fabric', ns: 0.7, rmap: 'fabric', rep, sheen: 0.6, sheenC: hexLerp(color, '#ffffff', 0.45), sheenR: 0.55, ...extra };
+}
+function velvetS(color) {
+  return { color, r: 0.85, nrm: 'fabric', ns: 0.35, rep: [8, 6], sheen: 1, sheenC: hexLerp(color, '#ffffff', 0.6), sheenR: 0.35 };
+}
+function furBaseS(color, rep = [8, 6], extra = {}) {
+  return { color, r: 0.95, nrm: 'fur', ns: 1.1, rmap: 'fur', rep, sheen: 0.8, sheenC: hexLerp(color, '#ffffff', 0.5), sheenR: 0.6, ...extra };
+}
+function tuftS(color, extra = {}) {
+  return { color, r: 0.95, vc: true, sheen: 0.7, sheenC: hexLerp(color, '#ffffff', 0.55), sheenR: 0.55, ...extra };
+}
+function skinS(color, rep = [5, 5]) { return { color, r: 0.55, nrm: 'skin', ns: 0.4, rep }; }
+function leatherS(color) { return { color, r: 0.5, nrm: 'leather', ns: 0.6, rmap: 'leather', rep: [6, 6], mt: 0.05 }; }
+function trimFurS(color) { return { color, r: 1, nrm: 'fur', ns: 0.9, rep: [10, 2], sheen: 1, sheenC: '#ffffff', sheenR: 0.7 }; }
+
+// Rotační těleso končetiny; body [r, y] zdola nahoru.
+function limbLathe(points, seg) { return lathe(points, seg); }
 
 function capsuleAlongY(r, len, seg = 8) {
   const g = new THREE.CapsuleGeometry(r, Math.max(0.001, len - r), 3, seg);
@@ -1251,86 +1408,68 @@ function capsuleAlongY(r, len, seg = 8) {
   return g;
 }
 
-function tuftBase() { return new THREE.ConeGeometry(1, 1, 4, 1, true); }
-
-// Chomáče srsti rozprostřené kolem válce podél Y (pro končetiny).
-function furLimbGeo(len, r, n, seed, size = 1) {
+// --- srst: zahnuté chomáče s barevnou variací (barvy vrcholů)
+function tuftCloud(samples, seed, lite) {
   const rnd = rng(seed);
+  const radial = lite ? 3 : 4, hs = lite ? 1 : 2;
+  const base = new THREE.ConeGeometry(1, 1, radial, hs, true);
+  base.translate(0, 0.5, 0);
   const list = [];
-  const base = tuftBase();
-  for (let i = 0; i < n; i++) {
-    const t = 0.1 + rnd() * 0.8;
-    const a = rnd() * TAU;
-    const nrm = new THREE.Vector3(Math.sin(a), -0.6 - rnd() * 0.4, Math.cos(a)).normalize();
-    const L = (0.07 + rnd() * 0.05) * size, R = (0.025 + rnd() * 0.012) * size;
-    const q = new THREE.Quaternion().setFromUnitVectors(_Y, nrm);
-    list.push(placed(base.clone(), [Math.sin(a) * r * 0.8 + nrm.x * L * 0.4, t * len + nrm.y * L * 0.4, Math.cos(a) * r * 0.8 + nrm.z * L * 0.4], q, [R, L, R]));
+  const q = new THREE.Quaternion(), m = new THREE.Matrix4(), v = new THREE.Vector3();
+  for (const sm of samples) {
+    const g = base.clone();
+    const pos = g.attributes.position;
+    const ts = new Float32Array(pos.count);
+    for (let i = 0; i < pos.count; i++) ts[i] = pos.getY(i);
+    q.setFromUnitVectors(_Y, v.set(sm.dir[0], sm.dir[1], sm.dir[2]).normalize());
+    m.compose(new THREE.Vector3(sm.pos[0], sm.pos[1], sm.pos[2]), q, new THREE.Vector3(sm.R, sm.L, sm.R));
+    g.applyMatrix4(m);
+    const col = new Float32Array(pos.count * 3);
+    const jit = 0.72 + rnd() * 0.45;
+    for (let i = 0; i < pos.count; i++) {
+      const t = ts[i];
+      pos.setY(i, pos.getY(i) - (sm.droop ?? 0.35) * sm.L * t * t);
+      const c = jit * (0.75 + 0.4 * t);
+      col[i * 3] = col[i * 3 + 1] = col[i * 3 + 2] = c;
+    }
+    g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    g.computeVertexNormals();
+    list.push(g);
   }
   base.dispose();
   return mergeGeos(list);
 }
 
-// Profil trupu (r, y) – pro lathe i pro rozmístění srsti.
-const ELF_TORSO = [[0.001, 0.7], [0.27, 0.7], [0.255, 0.78], [0.215, 0.9], [0.2, 1.0], [0.215, 1.14], [0.225, 1.26], [0.19, 1.36], [0.1, 1.42], [0.001, 1.43]];
-const KR_TORSO = [[0.001, 0.76], [0.21, 0.76], [0.245, 0.86], [0.25, 1.0], [0.28, 1.18], [0.275, 1.3], [0.21, 1.41], [0.1, 1.46], [0.001, 1.47]];
-const TORSO_Z = 0.78;
+// Chomáče kolem rotačního tělesa (profil [r,y]), ve směru normály s převahou dolů.
+function tuftsOnProfile(prof, n, seed, o) {
+  const rnd = rng(seed);
+  const out = [];
+  const zs = o.zs ?? 1;
+  let guard = 0;
+  while (out.length < n && guard++ < n * 6) {
+    const y = o.y0 + rnd() * (o.y1 - o.y0);
+    const a = rnd() * TAU;
+    if (o.skip && o.skip(y, a)) continue;
+    const r = profileR(prof, y) * (o.inset ?? 0.92);
+    const px = Math.sin(a) * r, pz = Math.cos(a) * r * zs;
+    const L = o.L[0] + rnd() * (o.L[1] - o.L[0]);
+    const R = o.R[0] + rnd() * (o.R[1] - o.R[0]);
+    const down = o.down ?? 0.6;
+    out.push({ pos: [px, y, pz], dir: [Math.sin(a), -down + (rnd() - 0.5) * 0.3, Math.cos(a) * zs], L, R, droop: o.droop ?? 0.4 });
+  }
+  return out;
+}
 
 function profileR(prof, y) {
   for (let i = 1; i < prof.length; i++) {
     const [r0, y0] = prof[i - 1], [r1, y1] = prof[i];
     if (y >= y0 && y <= y1 && y1 > y0) return r0 + ((y - y0) / (y1 - y0)) * (r1 - r0);
   }
-  return 0.2;
+  return prof[Math.floor(prof.length / 2)][0];
 }
 
-function furTorsoGeo(seed) {
-  const rnd = rng(seed);
-  const list = [];
-  const base = tuftBase();
-  const add = (y, a, L, R, down = 0.5) => {
-    const r = profileR(KR_TORSO, y);
-    const px = Math.sin(a) * r, pz = Math.cos(a) * r * TORSO_Z;
-    const nrm = new THREE.Vector3(Math.sin(a), -down, Math.cos(a) * TORSO_Z).normalize();
-    const q = new THREE.Quaternion().setFromUnitVectors(_Y, nrm);
-    list.push(placed(base.clone(), [px + nrm.x * L * 0.35, y + nrm.y * L * 0.35, pz + nrm.z * L * 0.35], q, [R, L, R]));
-  };
-  // hustá „sukně“ kolem boků
-  for (let i = 0; i < 30; i++) add(0.78 + rnd() * 0.12, rnd() * TAU, 0.12 + rnd() * 0.06, 0.04 + rnd() * 0.012, 1.4);
-  // trup a ramena
-  for (let i = 0; i < 46; i++) {
-    const y = 0.92 + rnd() * 0.48;
-    const a = rnd() * TAU;
-    // nech vpředu na hrudi místo pro řetěz
-    if (Math.cos(a) < -0.6 && y > 1.0 && y < 1.32 && rnd() < 0.6) continue;
-    add(y, a, 0.08 + rnd() * 0.05, 0.03 + rnd() * 0.012, 0.7);
-  }
-  base.dispose();
-  return mergeGeos(list);
-}
-
-function chainGeo() {
-  const list = [];
-  const A = new THREE.Vector3(-0.2, 1.36, 0), B = new THREE.Vector3(0.2, 0.9, 0);
-  const n = 12;
-  const dir = new THREE.Vector3().subVectors(B, A).normalize();
-  const base = new THREE.TorusGeometry(0.026, 0.007, 3, 5);
-  base.scale(1.5, 1, 1);
-  for (let i = 0; i <= n; i++) {
-    const t = i / n;
-    const p = new THREE.Vector3().lerpVectors(A, B, t);
-    p.y -= Math.sin(t * Math.PI) * 0.05;
-    const r = profileR(KR_TORSO, p.y);
-    const zz = -Math.sqrt(Math.max(0, r * r - p.x * p.x)) * TORSO_Z - 0.03;
-    const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(1, 0, 0), dir);
-    if (i % 2) q.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI / 2));
-    list.push(placed(base.clone(), [p.x, p.y, zz], q));
-  }
-  base.dispose();
-  return mergeGeos(list);
-}
-
-function bentCone(r, h, bendZ, drop, seg = 14) {
-  const g = new THREE.ConeGeometry(r, h, seg, 6, true);
+function bentCone(r, h, bendZ, drop, seg = 16, hseg = 8) {
+  const g = new THREE.ConeGeometry(r, h, seg, hseg, true);
   const pos = g.attributes.position;
   for (let i = 0; i < pos.count; i++) {
     const y = pos.getY(i);
@@ -1342,280 +1481,100 @@ function bentCone(r, h, bendZ, drop, seg = 14) {
   return g;
 }
 
-function buildElf(skin, lite) {
-  const root = new THREE.Group();
-  const body = new THREE.Group(); body.name = 'body'; root.add(body);
-  const C = (c, r, e) => PM(c, r, e);
-  const mainS = C(skin.main, 0.9), secS = C(skin.sec, 0.85), trimS = C(skin.trim, 0.95), skinS = C(skin.skin, 0.6);
-  const bootS = C(skin.boots, 0.55);
-  const goldS = { color: 0xe3b24a, r: 0.3, mt: 0.85, env: 1 };
-  const darkS = C(0x1a1410, 0.5);
-  const icing = !!skin.icing;
-  const icingS = C(0xfbf7f0, 0.45);
+// --- rozměry
+const ELF = { hip: 0.9, L1: 0.42, L2: 0.4, ankle: 0.08, hipX: 0.095, sh: 1.39, shX: 0.205, head: 1.6, drop: 0.5, lean0: 0 };
+const KR = { L1: 0.36, L2: 0.33, meta: 0.19, hoof: 0.06, hipX: 0.12, sh: 1.39, shX: 0.25, head: 1.6, drop: 0.46, lean0: 0.07, th0: 0.42, sh0: -0.55 };
+KR.hip = KR.L1 * Math.cos(KR.th0) + KR.L2 * Math.cos(KR.sh0) + KR.meta + KR.hoof;
+KR.hockU = KR.L1 * Math.sin(KR.th0) + KR.L2 * Math.sin(KR.sh0);
+const UPPER = 0.3, LOWER = 0.27;
 
-  // nohy (pivot v kyčli)
-  const legSpec = skin.id === 'santa' ? mainS : (icing ? skinS : { color: 0xffffff, r: 0.9, tex: `stripe:${skin.sec}:${skin.trim}` });
-  const legGeo = G('elfLeg', () => { const g = new THREE.CapsuleGeometry(0.075, 0.5, 3, 10); g.translate(0, -0.4, 0); return g; });
-  const bootShaft = G('elfBootShaft', () => lathe([[0.0005, -0.8], [0.09, -0.8], [0.095, -0.7], [0.1, -0.58], [0.11, -0.56], [0.0005, -0.56]], 12));
-  const foot = G('elfFoot', () => { const g = new THREE.SphereGeometry(1, 12, 8); g.scale(0.085, 0.065, 0.15); return g; });
-  const toe = G('elfToe', () => taperTube([[0, -0.76, -0.12], [0, -0.75, -0.2], [0, -0.7, -0.26], [0, -0.66, -0.24]], 0.045, 0.012, 10, 8));
-  const legs = [];
-  for (const s of [-1, 1]) {
-    const leg = new THREE.Group();
-    leg.name = s < 0 ? 'legL' : 'legR';
-    leg.position.set(s * 0.11, 0.8, 0);
-    body.add(leg);
-    addMesh(leg, legGeo, legSpec, lite);
-    addMesh(leg, bootShaft, bootS, lite);
-    addMesh(leg, foot, bootS, lite, [0, -0.75, -0.06]);
-    addMesh(leg, toe, bootS, lite);
-    addMesh(leg, G('toeBell', () => new THREE.SphereGeometry(0.018, 8, 6)), goldS, lite, [0, -0.66, -0.235]);
-    const cuff = G('bootCuff', () => { const g = new THREE.TorusGeometry(0.105, 0.022, 6, 14); g.rotateX(Math.PI / 2); return g; });
-    addMesh(leg, cuff, icing ? icingS : trimS, lite, [0, -0.57, 0]);
-    legs.push(leg);
-  }
+// Tunika skřítka (relativně ke kyčli).
+const ELF_TORSO = [[0.001, -0.17], [0.235, -0.17], [0.222, -0.09], [0.195, 0.0], [0.168, 0.1], [0.158, 0.15], [0.172, 0.27],
+  [0.19, 0.37], [0.188, 0.44], [0.16, 0.5], [0.09, 0.535], [0.001, 0.54]];
+const ELF_Z = 0.68;
+const KR_TORSO = [[0.001, -0.12], [0.2, -0.12], [0.228, -0.04], [0.215, 0.08], [0.205, 0.14], [0.232, 0.28], [0.258, 0.4],
+  [0.25, 0.48], [0.195, 0.55], [0.09, 0.6], [0.001, 0.61]];
+const KR_Z = 0.72;
 
-  // trup – tunika
-  addMesh(body, G('elfTorso', () => lathe(ELF_TORSO, 16)), mainS, lite, null, null, [1, 1, TORSO_Z]);
-  const hem = G('elfHem', () => { const g = new THREE.TorusGeometry(0.27, 0.03, 5, 16); g.rotateX(Math.PI / 2); g.scale(1, 1, TORSO_Z); return g; });
-  addMesh(body, hem, icing ? icingS : trimS, lite, [0, 0.715, 0]);
-  // cípy tuniky
-  const flap = G('elfFlap', () => { const g = new THREE.ConeGeometry(0.06, 0.12, 4); g.rotateX(Math.PI); g.scale(1, 1, 0.35); return g; });
-  for (let i = 0; i < 8; i++) {
-    const a = (i / 8) * TAU + 0.2;
-    const m = addMesh(body, flap, secS, lite, [Math.sin(a) * 0.27, 0.66, Math.cos(a) * 0.27 * TORSO_Z]);
-    m.rotation.y = a;
-  }
-  // opasek se sponou
-  const belt = G('elfBelt', () => new THREE.CylinderGeometry(0.212, 0.205, 0.07, 18, 1, true));
-  addMesh(body, belt, darkS, lite, [0, 0.95, 0], null, [1, 1, TORSO_Z * 1.02]);
-  addMesh(body, G('buckle', () => extG([[-0.04, -0.035], [0.04, -0.035], [0.04, 0.035], [-0.04, 0.035]], 0.014, 0.004)), goldS, lite, [0, 0.95, -0.166], [0, Math.PI / 2, 0]);
-  addMesh(body, G('buckleIn', () => boxG(0.05, 0.04, 0.01)), darkS, lite, [0, 0.95, -0.172]);
-  // knoflíky
-  for (const y of [1.06, 1.16, 1.26]) {
-    const r = profileR(ELF_TORSO, y) * TORSO_Z;
-    addMesh(body, G('button', () => new THREE.SphereGeometry(0.018, 8, 6)), icing ? icingS : goldS, lite, [0, y, -r - 0.004]);
-  }
-  if (icing) {
-    // poleva – cikcak kolem tuniky
-    const zz = G('icingZig', () => {
-      const pts = [];
-      for (let i = 0; i <= 32; i++) {
-        const a = (i / 32) * TAU;
-        const y = 0.83 + (i % 2 ? 0.03 : -0.03);
-        const r = profileR(ELF_TORSO, y) + 0.008;
-        pts.push([Math.sin(a) * r, y, Math.cos(a) * r * TORSO_Z]);
+// --- ruka (rukavice s prsty / drápy)
+function handGeo(kind, lite) {
+  const k = kind === 'K';
+  return G(`hand${kind}${lite ? 'L' : 'S'}`, () => {
+    const parts = [];
+    const palm = new THREE.SphereGeometry(1, lite ? 8 : 10, lite ? 6 : 7);
+    palm.scale(k ? 0.048 : 0.043, k ? 0.055 : 0.05, k ? 0.024 : 0.021);
+    palm.translate(0, k ? 0.05 : 0.045, 0);
+    parts.push(palm);
+    const fl = k ? 1.3 : 1;
+    if (lite) {
+      // palčák
+      const mit = new THREE.SphereGeometry(1, 8, 6);
+      mit.scale(0.04, 0.045, 0.026);
+      mit.translate(0, 0.1 * fl, -0.022);
+      parts.push(mit);
+    } else {
+      for (let i = 0; i < 4; i++) {
+        const x = (-0.024 + i * 0.016) * (k ? 1.1 : 1);
+        const len = (i === 0 || i === 3 ? 0.85 : 1) * fl;
+        parts.push(taperTube([[x, 0.085, 0], [x, 0.085 + 0.03 * len, -0.012], [x * 1.05, 0.092 + 0.04 * len, -0.04 * len], [x * 1.05, 0.08 + 0.03 * len, -0.062 * len]], k ? 0.011 : 0.0105, k ? 0.007 : 0.0085, 5, 4));
       }
-      return taperTube(pts, 0.008, 0.008, 48, 3);
-    });
-    addMesh(body, zz, icingS, lite);
-  }
-  // límec s cípy
-  const collarPt = G('collarPt', () => { const g = new THREE.ConeGeometry(0.05, 0.12, 4); g.rotateX(Math.PI); g.scale(1, 1, 0.3); return g; });
-  for (let i = 0; i < 7; i++) {
-    const a = (i / 7) * TAU;
-    const m = addMesh(body, collarPt, secS, lite, [Math.sin(a) * 0.15, 1.36, Math.cos(a) * 0.15 * TORSO_Z]);
-    m.rotation.set(Math.cos(a) * -0.6, a, Math.sin(a) * 0.6);
-  }
-  addMesh(body, G('neck', () => new THREE.CylinderGeometry(0.075, 0.085, 0.12, 10)), skinS, lite, [0, 1.42, 0]);
-
-  // hlava
-  const head = new THREE.Group(); head.name = 'head';
-  body.add(head);
-  addMesh(head, G('head', () => new THREE.SphereGeometry(0.25, 16, 12)), skinS, lite, [0, 1.6, 0]);
-  addFaceElf(head, skin, lite, icing);
-  // uši
-  const ear = G('elfEar', () => { const g = new THREE.ConeGeometry(0.06, 0.24, 8); g.scale(1, 1, 0.45); return g; });
-  for (const s of [-1, 1]) addMesh(head, ear, skinS, lite, [s * 0.29, 1.64, 0.02], [0, 0, -s * 1.15]);
-
-  if (skin.hat === 'pointy' || skin.hat === 'santa') {
-    const santa = skin.hat === 'santa';
-    const hatS = santa ? C(0xc8102e, 0.9) : secS;
-    const cone = G(santa ? 'santaHat' : 'elfHat', () => (santa ? bentCone(0.25, 0.55, 0.36, 0.22) : bentCone(0.245, 0.62, 0.3, 0.08)));
-    addMesh(head, cone, hatS, lite, [0, santa ? 2.03 : 2.07, 0.02]);
-    const brim = G('hatBrim', () => { const g = new THREE.TorusGeometry(0.24, 0.055, 6, 16); g.rotateX(Math.PI / 2); return g; });
-    addMesh(head, brim, icing ? icingS : C(0xffffff, 0.98), lite, [0, 1.78, 0.01]);
-    const pom = G('pompom', () => new THREE.IcosahedronGeometry(0.075, 1));
-    addMesh(head, pom, C(0xffffff, 1, { flat: true }), lite, santa ? [0, 2.08, 0.38] : [0, 2.3, 0.32]);
-  }
-  if (skin.hat === 'antlers') {
-    // kapuce + parohy
-    addMesh(head, G('hood', () => new THREE.SphereGeometry(0.262, 18, 10, 0, TAU, 0, Math.PI * 0.42)), mainS, lite, [0, 1.62, 0.015], [-0.25, 0, 0]);
-    for (const s of [-1, 1]) addMesh(head, G('antler' + s, () => antlerGeo(1.15, s)), C(skin.trim, 0.65), lite, [s * 0.13, 1.8, 0.02], [0, s * 0.3, 0]);
-  }
-  if (skin.beard) {
-    const beard = G('beard', () => { const g = new THREE.SphereGeometry(0.2, 14, 10, 0, TAU, Math.PI * 0.35, Math.PI * 0.65); return g; });
-    addMesh(head, beard, C(0xffffff, 1), lite, [0, 1.55, -0.07], null, [1.05, 1.15, 0.95]);
-    const must = G('mustache', () => { const g = new THREE.SphereGeometry(0.05, 10, 6); g.scale(1.3, 0.5, 0.6); return g; });
-    for (const s of [-1, 1]) addMesh(head, must, C(0xffffff, 1), lite, [s * 0.05, 1.53, -0.245], [0, 0, s * 0.35]);
-  }
-
-  // ruce
-  buildArms(body, {
-    shoulderX: 0.215,
-    sleeve: mainS, cuff: icing ? icingS : trimS, glove: skin.beard ? C(0xffffff, 0.8) : (icing ? skinS : secS),
-    hand: skinS, fur: null, claws: false, lite, krampus: false,
+    }
+    parts.push(taperTube([[0.03, 0.025, -0.005], [0.046, 0.05, -0.025], [0.044, 0.075, -0.048], [0.034, 0.088, -0.06]], k ? 0.014 : 0.012, k ? 0.009 : 0.009, lite ? 3 : 5, lite ? 4 : 5));
+    return mergeGeos(parts);
   });
-  return root;
+}
+function clawGeo(lite) {
+  return G(`claws${lite ? 'L' : 'S'}`, () => {
+    const parts = [];
+    for (let i = 0; i < 4; i++) {
+      const x = (-0.024 + i * 0.016) * 1.1 * 1.05;
+      const len = (i === 0 || i === 3 ? 0.85 : 1) * 1.3;
+      parts.push(taperTube([[x, 0.08 + 0.03 * len, -0.062 * len], [x, 0.07 + 0.02 * len, -0.075 * len], [x, 0.05 + 0.02 * len, -0.082 * len]], 0.0075, 0.0008, 4, 4));
+    }
+    parts.push(taperTube([[0.034, 0.088, -0.06], [0.03, 0.1, -0.072], [0.024, 0.098, -0.085]], 0.008, 0.0008, 4, 4));
+    return mergeGeos(parts);
+  });
 }
 
-function addFaceElf(head, skin, lite, icing) {
-  const white = PM(0xffffff, 0.3), dark = PM(0x15100c, 0.3);
-  const eyeW = G('eyeW', () => new THREE.SphereGeometry(0.042, 10, 8));
-  const pupil = G('pupil', () => new THREE.SphereGeometry(0.023, 8, 6));
-  for (const s of [-1, 1]) {
-    addMesh(head, eyeW, white, lite, [s * 0.085, 1.645, -0.212], null, [1, 1.15, 0.7]);
-    addMesh(head, pupil, dark, lite, [s * 0.083, 1.64, -0.243]);
-    addMesh(head, G('glint', () => new THREE.SphereGeometry(0.007, 6, 4)), PM(0xffffff, 0.2, { emissive: 0xffffff, ei: 0.6 }), lite, [s * 0.075, 1.652, -0.262]);
-    addMesh(head, G('brow', () => capsuleAlongY(0.009, 0.06, 5)), icing ? PM(0xfbf7f0, 0.5) : PM(0x4a2a14, 0.8), lite, [s * 0.115, 1.705, -0.215], [0, 0, s * 1.35]);
-    if (!skin.nose) addMesh(head, G('cheek', () => { const g = new THREE.SphereGeometry(0.04, 8, 6); g.scale(1, 0.7, 0.4); return g; }), PM(0xe86a6a, 0.8), lite, [s * 0.14, 1.56, -0.2]);
-  }
-  if (skin.nose) {
-    addMesh(head, G('rudolph', () => new THREE.SphereGeometry(0.055, 14, 10)), PM(skin.nose, 0.15, { emissive: skin.nose, ei: 0.5, env: 1 }), lite, [0, 1.585, -0.27]);
-  } else {
-    addMesh(head, G('nose', () => new THREE.SphereGeometry(0.036, 10, 8)), PM(skin.skin, 0.55), lite, [0, 1.59, -0.255]);
-  }
-  if (!skin.beard) {
-    const smile = G('smile', () => { const g = new THREE.TorusGeometry(0.055, 0.009, 5, 12, Math.PI); g.rotateZ(Math.PI); return g; });
-    addMesh(head, smile, icing ? PM(0xfbf7f0, 0.5) : PM(0x7a1c1c, 0.6), lite, [0, 1.535, -0.228], [-0.25, 0, 0]);
-  }
+function addHand(parent, o, y) {
+  const g = new THREE.Group();
+  g.position.y = y;
+  parent.add(g);
+  addMesh(g, handGeo(o.krampus ? 'K' : 'E', o.lite), o.glove, o.lite);
+  if (o.krampus) addMesh(g, clawGeo(o.lite), PM(0x15110e, 0.3, { mt: 0.1 }), o.lite);
+  else addMesh(g, G('gloveCuff' + (o.lite ? 'L' : 'S'), () => { const t = new THREE.TorusGeometry(0.047, 0.014, o.lite ? 4 : 6, o.lite ? 10 : 16); t.rotateX(Math.PI / 2); return t; }), o.cuff, o.lite, [0, -0.005, 0]);
+  return g;
 }
 
-function buildKrampus(skin, lite) {
-  const root = new THREE.Group();
-  const body = new THREE.Group(); body.name = 'body'; root.add(body);
-  const C = (c, r, e) => PM(c, r, e);
-  const ember = skin.id === 'ember';
-  const mainS = C(skin.main, 0.95);
-  const furS = C(skin.fur, 1, { flat: true, ...(ember ? { emissive: 0xff3a00, ei: 0.35 } : {}) });
-  const skinS = C(skin.skin, 0.65);
-  const hornS = C(skin.horn, 0.5);
-  const hoofS = C(0x151212, 0.4, { mt: 0.2 });
-  const ironS = { color: 0x55585e, r: 0.45, mt: 0.85, env: 1 };
-  const goldS = { color: 0xe3b24a, r: 0.3, mt: 0.85, env: 1.2 };
-
-  // kozí nohy (pivot v kyčli)
-  for (const s of [-1, 1]) {
-    const leg = new THREE.Group();
-    leg.name = s < 0 ? 'legL' : 'legR';
-    leg.position.set(s * 0.13, 0.8, 0);
-    body.add(leg);
-    const seg = (name, a, b, r) => {
-      const A = new THREE.Vector3(...a), B = new THREE.Vector3(...b);
-      const len = A.distanceTo(B);
-      const grp = new THREE.Group();
-      grp.position.copy(A);
-      grp.quaternion.setFromUnitVectors(_Y, B.clone().sub(A).normalize());
-      leg.add(grp);
-      addMesh(grp, G(name, () => capsuleAlongY(r, len, 8)), mainS, lite);
-      addMesh(grp, G(name + 'Fur', () => furLimbGeo(len, r, 11, name.length * 7 + 3, 1.1)), furS, lite);
-    };
-    seg('krThigh', [0, 0, 0], [0, -0.34, -0.1], 0.11);
-    seg('krShin', [0, -0.34, -0.1], [0, -0.6, 0.07], 0.075);
-    const mA = [0, -0.6, 0.07], mB = [0, -0.75, 0.0];
-    const grp = new THREE.Group();
-    grp.position.set(...mA);
-    grp.quaternion.setFromUnitVectors(_Y, new THREE.Vector3(mB[0] - mA[0], mB[1] - mA[1], mB[2] - mA[2]).normalize());
-    leg.add(grp);
-    addMesh(grp, G('krMeta', () => capsuleAlongY(0.05, 0.17, 8)), mainS, lite);
-    addMesh(leg, G('hoof', () => new THREE.CylinderGeometry(0.055, 0.075, 0.07, 10)), hoofS, lite, [0, -0.765, -0.02]);
-    addMesh(leg, G('hoofSplit', () => boxG(0.012, 0.07, 0.16)), C(0x050505, 0.9), lite, [0, -0.765, -0.02]);
-  }
-
-  // trup
-  addMesh(body, G('krTorso', () => lathe(KR_TORSO, 14)), mainS, lite, null, null, [1, 1, TORSO_Z]);
-  addMesh(body, G('krFurTorso', () => furTorsoGeo(91)), furS, lite);
-  // hrudní kůže (tmavší, vpředu)
-  addMesh(body, G('krChest', () => { const g = new THREE.SphereGeometry(0.2, 14, 10); g.scale(1, 1.05, 0.45); return g; }), skinS, lite, [0, 1.17, -0.15]);
-  // opasek + řetěz s rolničkou
-  addMesh(body, G('krBelt', () => new THREE.CylinderGeometry(0.252, 0.25, 0.06, 18, 1, true)), C(skin.sec, 0.6), lite, [0, 0.93, 0], null, [1, 1, TORSO_Z * 1.03]);
-  addMesh(body, G('krBuckle', () => new THREE.TorusGeometry(0.03, 0.009, 5, 12)), ironS, lite, [0, 0.93, -0.2]);
-  addMesh(body, G('krChain', () => chainGeo()), ironS, lite);
-  addMesh(body, G('krBell', () => bellGeo(2.1)), goldS, lite, [0.02, 1.02, -0.265]);
-  addMesh(body, G('krBellRing', () => new THREE.TorusGeometry(0.012, 0.004, 4, 10)), ironS, lite, [0.02, 1.095, -0.255]);
-  // březová metla na boku
-  const switches = G('birch', () => {
-    const list = [];
-    const rnd = rng(17);
-    for (let i = 0; i < 7; i++) {
-      const a = rnd() * TAU, rr = rnd() * 0.02;
-      const tip = [Math.cos(a) * (0.03 + rnd() * 0.04), 0.45 + rnd() * 0.1, Math.sin(a) * (0.03 + rnd() * 0.04)];
-      list.push(taperTube([[Math.cos(a) * rr, 0, Math.sin(a) * rr], [tip[0] * 0.5, 0.25, tip[2] * 0.5], tip], 0.006, 0.002, 4, 3));
-    }
-    return mergeGeos(list);
-  });
-  addMesh(body, switches, C(0x5a3a22, 0.9), lite, [-0.22, 0.82, 0.16], [0.35, 0, 0.25]);
-  addMesh(body, G('birchTie', () => new THREE.CylinderGeometry(0.03, 0.03, 0.03, 10)), C(0x8a1a1a, 0.7), lite, [-0.2, 0.86, 0.15], [0.35, 0, 0.25]);
-
-  // hlava
-  const head = new THREE.Group(); head.name = 'head';
-  body.add(head);
-  addMesh(head, G('krHead', () => new THREE.SphereGeometry(0.245, 16, 12)), skinS, lite, [0, 1.6, 0], null, [1, 1.02, 0.98]);
-  addMesh(head, G('krSnout', () => new THREE.SphereGeometry(0.12, 14, 10)), skinS, lite, [0, 1.52, -0.17], null, [1.05, 0.8, 1]);
-  addMesh(head, G('krBrow', () => { const g = new THREE.CapsuleGeometry(0.035, 0.2, 3, 8); g.rotateZ(Math.PI / 2); return g; }), C(new THREE.Color(skin.skin).multiplyScalar(0.7).getHex(), 0.7), lite, [0, 1.69, -0.195], [0.3, 0, 0]);
-  for (const s of [-1, 1]) {
-    addMesh(head, G('krEyeSock', () => new THREE.SphereGeometry(0.045, 10, 8)), C(0x0a0505, 0.6), lite, [s * 0.085, 1.645, -0.2], null, [1.1, 0.8, 0.6]);
-    addMesh(head, G('krEye', () => new THREE.SphereGeometry(0.03, 10, 8)), { color: skin.eyes, glow: 2.2 }, lite, [s * 0.085, 1.645, -0.222], [0, 0, s * 0.3], [1.25, 0.75, 0.7]);
-    addMesh(head, G('nostril', () => new THREE.SphereGeometry(0.016, 6, 4)), C(0x100505, 0.8), lite, [s * 0.035, 1.55, -0.29]);
-    addMesh(head, G('fang', () => { const g = new THREE.ConeGeometry(0.012, 0.05, 6); g.rotateX(Math.PI); return g; }), C(0xf4efe0, 0.3), lite, [s * 0.055, 1.445, -0.255]);
-    addMesh(head, G('krEar', () => { const g = new THREE.SphereGeometry(1, 10, 6); g.scale(0.035, 0.11, 0.055); return g; }), skinS, lite, [s * 0.27, 1.64, 0.02], [0, 0, s * 1.2]);
-    addMesh(head, G('krHorn' + s, () => taperTube([
-      [0, 0, 0], [s * 0.06, 0.14, 0.03], [s * 0.18, 0.26, 0.1], [s * 0.3, 0.3, 0.06], [s * 0.36, 0.42, -0.02], [s * 0.33, 0.52, -0.06],
-    ], 0.058, 0.004, 18, 6, 0.06)), hornS, lite, [s * 0.12, 1.77, -0.01]);
-  }
-  // tlama a dlouhý jazyk
-  addMesh(head, G('krMouth', () => { const g = new THREE.SphereGeometry(0.075, 12, 8); g.scale(1.1, 0.35, 0.6); return g; }), C(0x2a0505, 0.6), lite, [0, 1.465, -0.245]);
-  addMesh(head, G('tongue', () => taperTube([[0, 1.47, -0.27], [0.005, 1.43, -0.33], [0.015, 1.33, -0.35], [0.02, 1.22, -0.33], [0.025, 1.15, -0.31]], 0.034, 0.018, 12, 6)), C(0xd0203a, 0.3), lite, null, null, null);
-  addMesh(head, G('tongueTip', () => new THREE.SphereGeometry(0.018, 8, 6)), C(0xd0203a, 0.3), lite, [0.025, 1.15, -0.31]);
-  // kozí bradka a hříva
-  const beard = G('krBeard', () => {
-    const rnd = rng(55); const list = []; const base = tuftBase();
-    for (let i = 0; i < 14; i++) {
-      const x = (rnd() - 0.5) * 0.12;
-      const dir = new THREE.Vector3(x * 1.5, -1, -0.25).normalize();
-      const L = 0.1 + rnd() * 0.08;
-      list.push(placed(base.clone(), [x, 1.42 - L * 0.4, -0.2 + (rnd() - 0.5) * 0.04], new THREE.Quaternion().setFromUnitVectors(_Y, dir), [0.025, L, 0.025]));
-    }
-    for (let i = 0; i < 18; i++) {
-      const a = (rnd() - 0.5) * 2.6, el = 0.4 + rnd() * 0.9;
-      const dir = new THREE.Vector3(Math.sin(a) * Math.sin(el), Math.cos(el), Math.cos(a) * Math.sin(el) * 0.6 + 0.4).normalize();
-      list.push(placed(base.clone(), [dir.x * 0.22, 1.6 + dir.y * 0.22, dir.z * 0.22], new THREE.Quaternion().setFromUnitVectors(_Y, dir), [0.03, 0.1 + rnd() * 0.05, 0.03]));
-    }
-    base.dispose();
-    return mergeGeos(list);
-  });
-  addMesh(head, beard, furS, lite);
-
-  buildArms(body, {
-    shoulderX: 0.255,
-    sleeve: mainS, cuff: furS, glove: skinS, hand: skinS, fur: furS, claws: true, lite, krampus: true,
-  });
-  return root;
-}
-
-// Ruce + držák zbraně. Pozice loktů se dopočítá (2kloubová IK) při setWeapon.
-function buildArms(body, o) {
+// --- ruce + držák zbraně (IK při setWeapon / animaci)
+function buildArms(parent, o) {
   const arms = new THREE.Group();
   arms.name = 'arms';
-  arms.position.y = 1.32;
-  body.add(arms);
-  const r = o.krampus ? 0.07 : 0.058;
+  parent.add(arms);
+  const k = o.krampus;
+  const q = o.lite ? 8 : 14;
+  const up = G(`armUp${k ? 'K' : 'E'}${q}`, () => (k
+    ? limbLathe([[0.001, -0.01], [0.06, 0.0], [0.068, 0.08], [0.08, 0.17], [0.085, 0.25], [0.07, 0.31], [0.001, 0.33]], q)
+    : limbLathe([[0.001, -0.01], [0.05, 0.0], [0.056, 0.06], [0.064, 0.16], [0.068, 0.24], [0.06, 0.3], [0.001, 0.32]], q)));
+  const lo = G(`armLo${k ? 'K' : 'E'}${q}`, () => (k
+    ? limbLathe([[0.001, -0.02], [0.062, -0.01], [0.07, 0.07], [0.062, 0.17], [0.045, 0.255], [0.001, 0.265]], q)
+    : limbLathe([[0.001, -0.02], [0.05, -0.01], [0.056, 0.07], [0.05, 0.16], [0.046, 0.235], [0.058, 0.25], [0.06, 0.262], [0.001, 0.268]], q)));
   for (const s of [-1, 1]) {
     const side = s < 0 ? 'L' : 'R';
-    const up = new THREE.Group(); up.name = 'up' + side;
-    const lo = new THREE.Group(); lo.name = 'lo' + side;
-    up.position.set(s * o.shoulderX, 0, 0);
-    arms.add(up, lo);
-    addMesh(up, G('armUp' + (o.krampus ? 'K' : 'E'), () => capsuleAlongY(r, UPPER, 8)), o.sleeve, o.lite);
-    addMesh(up, G('shoulder' + (o.krampus ? 'K' : 'E'), () => new THREE.SphereGeometry(r * 1.25, 10, 8)), o.sleeve, o.lite);
-    addMesh(lo, G('armLo' + (o.krampus ? 'K' : 'E'), () => capsuleAlongY(r * 0.9, LOWER - 0.04, 8)), o.sleeve, o.lite);
-    if (o.fur) {
-      addMesh(up, G('armUpFur', () => furLimbGeo(UPPER, r, 12, 31, 0.9)), o.fur, o.lite);
-      addMesh(lo, G('armLoFur', () => furLimbGeo(LOWER - 0.04, r * 0.9, 10, 37, 0.85)), o.fur, o.lite);
+    const ug = new THREE.Group(); ug.name = 'up' + side;
+    const lg = new THREE.Group(); lg.name = 'lo' + side;
+    ug.position.set(s * o.shX, 0, 0);
+    arms.add(ug, lg);
+    addMesh(ug, up, o.sleeve, o.lite);
+    addMesh(ug, G(`shoulder${k ? 'K' : 'E'}${q}`, () => new THREE.SphereGeometry(k ? 0.076 : 0.06, q, Math.round(q * 0.6))), o.sleeve, o.lite);
+    addMesh(lg, lo, o.sleeve, o.lite);
+    if (o.tuft) {
+      addMesh(ug, G(`armUpFur${o.lite}`, () => tuftCloud(tuftsOnProfile([[0.075, 0], [0.085, 0.3]], o.lite ? 7 : 18, 31, { y0: 0.02, y1: 0.3, L: [0.06, 0.1], R: [0.022, 0.032], down: -1.4, droop: 0.3 }), 31, o.lite)), o.tuft, o.lite);
+      addMesh(lg, G(`armLoFur${o.lite}`, () => tuftCloud(tuftsOnProfile([[0.065, 0], [0.05, 0.24]], o.lite ? 5 : 13, 37, { y0: 0.0, y1: 0.2, L: [0.05, 0.085], R: [0.02, 0.028], down: -1.4, droop: 0.3 }), 37, o.lite)), o.tuft, o.lite);
     } else {
-      addMesh(lo, G('cuffE', () => { const g = new THREE.TorusGeometry(r * 0.95, 0.018, 6, 12); g.rotateX(Math.PI / 2); return g; }), o.cuff, o.lite, [0, LOWER - 0.06, 0]);
+      addMesh(lg, G(`sleeveCuff${q}`, () => { const t = new THREE.TorusGeometry(0.058, 0.02, 6, q + 2); t.rotateX(Math.PI / 2); return t; }), o.cuffSleeve, o.lite, [0, 0.235, 0]);
     }
-    addHand(lo, o, LOWER);
+    addHand(lg, o, LOWER);
   }
   const holder = new THREE.Group();
   holder.name = 'holder';
@@ -1623,22 +1582,336 @@ function buildArms(body, o) {
   return arms;
 }
 
-function addHand(parent, o, y) {
-  const k = o.krampus;
-  addMesh(parent, G(k ? 'handK' : 'handE', () => { const g = new THREE.SphereGeometry(1, 8, 6); g.scale(k ? 0.055 : 0.048, k ? 0.06 : 0.052, k ? 0.045 : 0.04); return g; }), o.glove, o.lite, [0, y, 0]);
-  addMesh(parent, G(k ? 'thumbK' : 'thumbE', () => capsuleAlongY(k ? 0.018 : 0.015, 0.05, 6)), o.glove, o.lite, [0.03, y - 0.01, -0.02], [0.4, 0, -0.6]);
-  if (o.claws) {
-    const claw = G('claw', () => new THREE.ConeGeometry(0.009, 0.05, 5));
-    for (let i = 0; i < 4; i++) addMesh(parent, claw, PM(0x111111, 0.3), o.lite, [-0.03 + i * 0.02, y + 0.065, -0.02], [-0.4, 0, 0]);
+// --- skřítek
+const ELF_HAIR = { classic: '#6b3a1a', ginger: '#5a2e10', frost: '#eef6ff', reindeer: '#4a2a12', santa: '#f2f2f2' };
+
+function buildElf(skin, lite) {
+  const L = lite ? 'L' : 'S';
+  const q = lite ? 10 : 16;
+  const root = new THREE.Group();
+  const body = new THREE.Group(); body.name = 'body'; root.add(body);
+  const hips = new THREE.Group(); hips.name = 'hips'; hips.position.y = ELF.hip; body.add(hips);
+  const icing = !!skin.icing;
+  const santa = skin.hat === 'santa';
+  const main = santa ? velvetS(skin.main) : clothS(skin.main, lite);
+  const sec = clothS(skin.sec, lite);
+  const trim = icing ? PM(0xfbf7f0, 0.4) : trimFurS(skin.trim);
+  const sk = skinS(skin.skin);
+  const boot = leatherS(skin.boots);
+  const gold = { color: 0xe3b24a, r: 0.3, mt: 0.85, env: 1 };
+  const dark = leatherS('#1a1410');
+  const hairC = ELF_HAIR[skin.id] || '#6b3a1a';
+  const hair = { color: hairC, r: 0.7, nrm: 'fur', ns: 0.8, rep: [6, 6], sheen: 0.6, sheenC: hexLerp(hairC, '#ffffff', 0.5) };
+  const legS = santa ? main : (icing ? sk : { color: 0xffffff, r: 0.85, tex: `stripe:${skin.sec}:${skin.trim}`, nrm: 'knit', ns: 0.6, rep: [10, 10] });
+
+  // nohy (kyčel → koleno → kotník)
+  const thigh = G(`elfThigh${q}`, () => limbLathe([[0.001, -0.45], [0.056, -0.45], [0.062, -0.4], [0.07, -0.3], [0.081, -0.15], [0.088, -0.05], [0.083, 0.02], [0.05, 0.06], [0.001, 0.065]], q));
+  const shin = G(`elfShin${q}`, () => limbLathe([[0.001, -0.4], [0.042, -0.4], [0.045, -0.34], [0.057, -0.2], [0.063, -0.12], [0.056, -0.03], [0.058, 0.02], [0.001, 0.04]], q));
+  const shaft = G(`elfBoot${q}`, () => limbLathe([[0.0005, -0.415], [0.054, -0.415], [0.056, -0.32], [0.066, -0.22], [0.075, -0.18], [0.0005, -0.18]], q));
+  const footG = G(`elfFoot${L}`, () => {
+    const a = new THREE.SphereGeometry(1, lite ? 8 : 12, lite ? 5 : 8); a.scale(0.058, 0.048, 0.12); a.translate(0, -0.035, -0.07);
+    const b = new THREE.SphereGeometry(1, lite ? 8 : 10, lite ? 5 : 6); b.scale(0.052, 0.05, 0.06); b.translate(0, -0.035, 0.01);
+    const t = taperTube([[0, -0.045, -0.16], [0, -0.035, -0.22], [0, 0.0, -0.26], [0, 0.035, -0.245], [0, 0.04, -0.215]], 0.036, 0.009, lite ? 6 : 10, lite ? 5 : 7);
+    return mergeGeos([a, b, t]);
+  });
+  const sole = G('elfSole', () => { const g = boxG(0.1, 0.014, 0.26); g.translate(0, -0.073, -0.055); return g; });
+  for (const s of [-1, 1]) {
+    const leg = new THREE.Group(); leg.name = s < 0 ? 'legL' : 'legR';
+    leg.position.set(s * ELF.hipX, 0, 0);
+    hips.add(leg);
+    addMesh(leg, thigh, legS, lite);
+    const knee = new THREE.Group(); knee.name = 'knee'; knee.position.y = -ELF.L1; leg.add(knee);
+    addMesh(knee, shin, legS, lite);
+    addMesh(knee, shaft, boot, lite);
+    addMesh(knee, G(`bootCuff${L}`, () => { const g = new THREE.TorusGeometry(0.076, 0.022, lite ? 5 : 8, q); g.rotateX(Math.PI / 2); return g; }), trim, lite, [0, -0.18, 0]);
+    const ank = new THREE.Group(); ank.name = 'ankle'; ank.position.y = -ELF.L2; knee.add(ank);
+    addMesh(ank, footG, boot, lite);
+    addMesh(ank, sole, dark, lite);
+    addMesh(ank, G(`toeBell${L}`, () => bellGeo(0.75)), gold, lite, [0, 0.03, -0.212], [0.3, 0, 0]);
+  }
+
+  // trup
+  const spine = new THREE.Group(); spine.name = 'spine'; hips.add(spine);
+  const chest = new THREE.Group(); chest.name = 'chest'; spine.add(chest);
+  addMesh(chest, G(`elfTorso${q}`, () => lathe(ELF_TORSO, lite ? 12 : 26)), main, lite, null, null, [1, 1, ELF_Z]);
+  addMesh(chest, G(`elfHem${L}`, () => { const g = new THREE.TorusGeometry(0.235, 0.028, lite ? 5 : 6, lite ? 14 : 22); g.rotateX(Math.PI / 2); g.scale(1, 1, ELF_Z); return g; }), trim, lite, [0, -0.165, 0]);
+  // cípy tuniky
+  const flap = G(`elfFlap${L}`, () => { const g = new THREE.ConeGeometry(0.055, 0.12, lite ? 4 : 6); g.rotateX(Math.PI); g.scale(1, 1, 0.3); return g; });
+  for (let i = 0; i < 9; i++) {
+    const a = (i / 9) * TAU + 0.17;
+    addMesh(chest, flap, sec, lite, [Math.sin(a) * 0.236, -0.225, Math.cos(a) * 0.236 * ELF_Z], [0, a, 0]);
+  }
+  // opasek + spona
+  addMesh(chest, G(`elfBelt${q}`, () => new THREE.CylinderGeometry(0.165, 0.162, 0.06, q + 4, 1, true)), dark, lite, [0, 0.14, 0], null, [1, 1, ELF_Z * 1.05]);
+  addMesh(chest, G('buckle', () => extG([[-0.035, -0.032], [0.035, -0.032], [0.035, 0.032], [-0.035, 0.032]], 0.012, 0.004)), gold, lite, [0, 0.14, -0.117], [0, Math.PI / 2, 0]);
+  addMesh(chest, G('buckleIn', () => boxG(0.044, 0.036, 0.01)), dark, lite, [0, 0.14, -0.122]);
+  for (const y of [0.22, 0.31, 0.4]) {
+    const r = profileR(ELF_TORSO, y) * ELF_Z;
+    addMesh(chest, G(`button${L}`, () => new THREE.SphereGeometry(0.014, 8, 6)), icing ? PM(0xfbf7f0, 0.4) : gold, lite, [0, y, -r - 0.002]);
+  }
+  if (icing) {
+    addMesh(chest, G(`icingZig${L}`, () => {
+      const pts = [];
+      for (let i = 0; i <= 36; i++) {
+        const a = (i / 36) * TAU;
+        const y = -0.06 + (i % 2 ? 0.028 : -0.028);
+        const r = profileR(ELF_TORSO, y) + 0.006;
+        pts.push([Math.sin(a) * r, y, Math.cos(a) * r * ELF_Z]);
+      }
+      return taperTube(pts, 0.007, 0.007, lite ? 36 : 54, 3);
+    }), PM(0xfbf7f0, 0.4), lite);
+  }
+  // límec
+  const collarPt = G(`collarPt${L}`, () => { const g = new THREE.ConeGeometry(0.045, 0.11, lite ? 4 : 6); g.rotateX(Math.PI); g.scale(1, 1, 0.28); return g; });
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * TAU;
+    const m = addMesh(chest, collarPt, sec, lite, [Math.sin(a) * 0.12, 0.5, Math.cos(a) * 0.12 * 0.8]);
+    m.rotation.set(Math.cos(a) * -0.7, a, Math.sin(a) * 0.7);
+  }
+  addMesh(spine, G(`elfNeck${q}`, () => new THREE.CylinderGeometry(0.052, 0.062, 0.14, q)), sk, lite, [0, 0.58, 0.005]);
+
+  // hlava
+  const head = new THREE.Group(); head.name = 'head'; head.position.y = ELF.head - ELF.hip; spine.add(head);
+  buildElfHead(head, skin, lite, { sk, hair, trim, main, sec, icing, santa, q });
+
+  // ruce
+  const shoulders = new THREE.Group(); shoulders.name = 'shoulders'; shoulders.position.y = ELF.sh - ELF.hip; spine.add(shoulders);
+  const gloveC = santa ? '#ffffff' : (icing ? skin.skin : skin.sec);
+  buildArms(shoulders, {
+    shX: ELF.shX, lite, krampus: false,
+    sleeve: main, cuffSleeve: trim,
+    glove: icing ? sk : leatherS(gloveC), cuff: trim,
+  });
+  return { root, kind: 'E' };
+}
+
+function buildElfHead(head, skin, lite, o) {
+  const L = lite ? 'L' : 'S';
+  const q = o.q;
+  const sk = o.sk;
+  // lebka + čelist
+  addMesh(head, G(`elfSkull${L}`, () => {
+    const a = new THREE.SphereGeometry(0.19, q + 4, q - 2);
+    a.scale(0.93, 1.04, 1.0); a.translate(0, 0.012, 0);
+    const b = new THREE.SphereGeometry(0.13, q - 2, Math.round(q * 0.55));
+    b.scale(1.0, 0.95, 1.0); b.translate(0, -0.072, -0.045);
+    return mergeGeos([a, b]);
+  }), sk, lite);
+  // oči: bělmo, duhovka, zornice, odlesk, víčko
+  const irisC = skin.id === 'frost' ? '#3a8ad8' : (skin.id === 'reindeer' || skin.id === 'ginger' ? '#5a3214' : '#2f7a3a');
+  for (const s of [-1, 1]) {
+    const ex = s * 0.064, ey = 0.022, ez = -0.163;
+    addMesh(head, G(`sclera${L}`, () => new THREE.SphereGeometry(0.027, lite ? 8 : 10, lite ? 6 : 8)), PM(0xf8f6f0, 0.25), lite, [ex, ey, ez], null, [1.1, 0.88, 0.7]);
+    addMesh(head, G(`iris${L}`, () => new THREE.SphereGeometry(0.0145, lite ? 6 : 10, lite ? 4 : 6)), PM(irisC, 0.2), lite, [ex, ey - 0.001, ez - 0.0155], null, [1, 1, 0.45]);
+    addMesh(head, G(`pupil${L}`, () => new THREE.SphereGeometry(0.0072, 8, 6)), PM(0x050505, 0.15), lite, [ex, ey - 0.001, ez - 0.0205], null, [1, 1, 0.45]);
+    addMesh(head, G('eyeHi', () => new THREE.SphereGeometry(0.0032, 6, 4)), { color: 0xffffff, glow: 1.6 }, lite, [ex - 0.005, ey + 0.006, ez - 0.0225]);
+    addMesh(head, G(`lid${L}`, () => new THREE.SphereGeometry(0.03, lite ? 8 : 12, lite ? 3 : 4, 0, TAU, 0, Math.PI * 0.36)), sk, lite, [ex, ey + 0.003, ez + 0.004], [0.15, 0, 0], [1.12, 0.95, 0.8]);
+    addMesh(head, G(`brow${L}`, () => capsuleAlongY(0.0075, 0.055, 6)), o.icing ? PM(0xfbf7f0, 0.4) : o.hair, lite, [s * 0.09, 0.064, -0.16], [0.25, 0, s * (Math.PI / 2 + 0.22)]);
+    if (!skin.nose) addMesh(head, G(`cheek${L}`, () => { const g = new THREE.SphereGeometry(0.032, 8, 6); g.scale(1, 0.7, 0.35); return g; }), PM(0xe07870, 0.75), lite, [s * 0.1, -0.035, -0.152]);
+    // špičaté uši
+    addMesh(head, G(`elfEar${L}`, () => {
+      const g = new THREE.ConeGeometry(0.042, 0.19, lite ? 5 : 8, 2);
+      g.translate(0, 0.095, 0);
+      g.scale(1, 1, 0.38);
+      return g;
+    }), sk, lite, [s * 0.165, 0.0, 0.015], [-0.35, 0, -s * 1.05]);
+  }
+  // nos
+  if (skin.nose) {
+    addMesh(head, G(`rudolph${L}`, () => new THREE.SphereGeometry(0.042, q, Math.round(q * 0.7))), { color: skin.nose, r: 0.12, emissive: skin.nose, ei: 0.55, env: 1 }, lite, [0, -0.025, -0.205]);
+  } else {
+    addMesh(head, G(`elfNose${L}`, () => {
+      const a = new THREE.SphereGeometry(0.022, lite ? 8 : 10, lite ? 6 : 8); a.scale(0.9, 1.1, 1.5); a.rotateX(0.35); a.translate(0, -0.022, -0.198);
+      return a;
+    }), sk, lite);
+  }
+  // ústa
+  if (!skin.beard) {
+    addMesh(head, G(`smile${L}`, () => { const g = new THREE.TorusGeometry(0.036, 0.0075, 6, 14, Math.PI); g.rotateZ(Math.PI); return g; }), o.icing ? PM(0xfbf7f0, 0.4) : PM(0x8a2a2a, 0.45), lite, [0, -0.085, -0.17], [-0.2, 0, 0], [1, 0.8, 1]);
+  }
+  // vlasy (zátylek + kotlety)
+  if (!o.icing) {
+    addMesh(head, G(`hairCap${L}`, () => new THREE.SphereGeometry(0.196, lite ? 8 : 12, lite ? 5 : 8, 0, Math.PI, 0, Math.PI * 0.6)), o.hair, lite, [0, 0.016, 0.006], [0, 0, 0], [0.95, 1.05, 1.03]);
+    for (const s of [-1, 1]) addMesh(head, G(`sideburn${L}`, () => { const g = new THREE.SphereGeometry(0.03, 8, 6); g.scale(0.5, 1.4, 0.8); return g; }), o.hair, lite, [s * 0.165, -0.03, -0.03]);
+  }
+  // pokrývka hlavy
+  if (skin.hat === 'pointy' || skin.hat === 'santa') {
+    const hatS = o.santa ? velvetS('#c8102e') : o.sec;
+    const cone = G(`hat${o.santa ? 'S' : 'E'}${L}`, () => (o.santa ? bentCone(0.19, 0.48, 0.3, 0.2, q, lite ? 4 : 10) : bentCone(0.185, 0.56, 0.27, 0.08, q, lite ? 4 : 10)));
+    addMesh(head, cone, hatS, lite, [0, 0.1 + (o.santa ? 0.24 : 0.28), 0.015]);
+    addMesh(head, G(`hatBrim${L}`, () => { const g = new THREE.TorusGeometry(0.18, 0.045, lite ? 6 : 8, lite ? 14 : 22); g.rotateX(Math.PI / 2); return g; }), o.trim, lite, [0, 0.1, 0.012]);
+    const tip = o.santa ? [0, 0.1 + 0.24 + 0.24 - 0.2, 0.015 + 0.3] : [0, 0.1 + 0.28 + 0.28 - 0.08, 0.015 + 0.27];
+    addMesh(head, G(`pompom${L}`, () => new THREE.IcosahedronGeometry(0.06, lite ? 1 : 2)), trimFurS('#ffffff'), lite, tip);
+  }
+  if (skin.hat === 'antlers') {
+    addMesh(head, G(`hood${L}`, () => new THREE.SphereGeometry(0.205, q, Math.round(q * 0.6), 0, TAU, 0, Math.PI * 0.5)), o.main, lite, [0, 0.025, 0.012], [-0.3, 0, 0], [0.97, 1.05, 1.05]);
+    addMesh(head, G(`hoodTrim${L}`, () => { const g = new THREE.TorusGeometry(0.175, 0.022, 6, q); return g; }), o.trim, lite, [0, 0.02, -0.06], [-0.3 + Math.PI / 2 - 0.25, 0, 0]);
+    for (const s of [-1, 1]) addMesh(head, G(`antler${s}`, () => antlerGeo(1.15, s)), PM(skin.trim, 0.65, { nrm: 'leather', ns: 0.5, rep: [4, 4] }), lite, [s * 0.1, 0.15, 0.02], [0, s * 0.3, 0]);
+  }
+  if (skin.beard) {
+    addMesh(head, G(`beard${L}`, () => new THREE.SphereGeometry(0.17, q, Math.round(q * 0.7), 0, TAU, Math.PI * 0.38, Math.PI * 0.62)), trimFurS('#ffffff'), lite, [0, -0.04, -0.04], null, [1.02, 1.25, 0.92]);
+    const must = G(`mustache${L}`, () => { const g = new THREE.SphereGeometry(0.04, 12, 8); g.scale(1.3, 0.5, 0.6); return g; });
+    for (const s of [-1, 1]) addMesh(head, must, trimFurS('#ffffff'), lite, [s * 0.04, -0.06, -0.19], [0, 0, s * 0.35]);
   }
 }
 
-// Kde je držák zbraně (v prostoru „arms“) podle typu.
+// --- Krampus
+function buildKrampus(skin, lite) {
+  const L = lite ? 'L' : 'S';
+  const q = lite ? 10 : 16;
+  const tf = lite ? 0.4 : 0.64; // hustota srsti
+  const root = new THREE.Group();
+  const body = new THREE.Group(); body.name = 'body'; root.add(body);
+  const hips = new THREE.Group(); hips.name = 'hips'; hips.position.y = KR.hip; body.add(hips);
+  const ember = skin.id === 'ember';
+  const emberE = ember ? { emissive: 0xff3a00, ei: 0.4 } : {};
+  const furB = furBaseS(skin.main, [8, 6]);
+  const tuft = tuftS(skin.fur, emberE);
+  const sk = { color: skin.skin, r: 0.6, nrm: 'wrinkle', ns: 1.0, rmap: 'wrinkle', rep: [4, 4] };
+  const hornS = { color: skin.horn, r: 0.45, nrm: 'wrinkle', ns: 0.6, rep: [2, 8] };
+  const hoofS = { color: 0x151212, r: 0.35, mt: 0.15, env: 0.6 };
+  const ironS = { color: 0x55585e, r: 0.45, mt: 0.85, env: 1 };
+  const goldS = { color: 0xe3b24a, r: 0.3, mt: 0.85, env: 1.2 };
+  const n = (x) => Math.max(2, Math.round(x * tf));
+
+  // kozí nohy: kyčel → koleno → hlezno → spěnka → kopyto
+  const thigh = G(`krThigh${q}`, () => limbLathe([[0.001, -0.38], [0.068, -0.38], [0.078, -0.3], [0.098, -0.18], [0.108, -0.06], [0.09, 0.03], [0.001, 0.06]], q));
+  const shin = G(`krShin${q}`, () => limbLathe([[0.001, -0.35], [0.045, -0.35], [0.05, -0.28], [0.066, -0.14], [0.07, -0.04], [0.06, 0.02], [0.001, 0.04]], q));
+  const meta = G(`krMeta${q}`, () => limbLathe([[0.001, -0.2], [0.04, -0.2], [0.04, -0.1], [0.046, -0.01], [0.001, 0.02]], q));
+  const thighFur = G(`krThighFur${L}`, () => tuftCloud(tuftsOnProfile([[0.09, -0.36], [0.1, -0.18], [0.1, 0.0]], n(30), 3, { y0: -0.34, y1: 0.0, L: [0.07, 0.12], R: [0.025, 0.038], down: 1.2 }), 3, lite));
+  const shinFur = G(`krShinFur${L}`, () => tuftCloud(tuftsOnProfile([[0.05, -0.33], [0.066, -0.14], [0.062, 0.0]], n(18), 5, { y0: -0.3, y1: -0.02, L: [0.06, 0.1], R: [0.022, 0.03], down: 1.3 }), 5, lite));
+  const fetlock = G(`krFetlock${L}`, () => tuftCloud(tuftsOnProfile([[0.042, -0.2], [0.042, -0.1]], n(9), 7, { y0: -0.17, y1: -0.12, L: [0.05, 0.07], R: [0.022, 0.028], down: 2.2 }), 7, lite));
+  for (const s of [-1, 1]) {
+    const leg = new THREE.Group(); leg.name = s < 0 ? 'legL' : 'legR';
+    leg.position.set(s * KR.hipX, 0, 0);
+    hips.add(leg);
+    addMesh(leg, thigh, furB, lite);
+    addMesh(leg, thighFur, tuft, lite);
+    const knee = new THREE.Group(); knee.name = 'knee'; knee.position.y = -KR.L1; leg.add(knee);
+    addMesh(knee, shin, furB, lite);
+    addMesh(knee, shinFur, tuft, lite);
+    const hock = new THREE.Group(); hock.name = 'ankle'; hock.position.y = -KR.L2; knee.add(hock);
+    addMesh(hock, meta, sk, lite);
+    addMesh(hock, fetlock, tuft, lite);
+    addMesh(hock, G(`hoof${q}`, () => limbLathe([[0.0005, -0.25], [0.072, -0.25], [0.068, -0.22], [0.055, -0.195], [0.0005, -0.19]], q)), hoofS, lite, [0, 0, -0.012]);
+    addMesh(hock, G('hoofSplit', () => boxG(0.01, 0.06, 0.15)), PM(0x050505, 0.9), lite, [0, -0.22, -0.02]);
+  }
+
+  // trup
+  const spine = new THREE.Group(); spine.name = 'spine'; hips.add(spine);
+  const chest = new THREE.Group(); chest.name = 'chest'; spine.add(chest);
+  addMesh(chest, G(`krTorso${q}`, () => lathe(KR_TORSO, lite ? 12 : 22)), furB, lite, null, null, [1, 1, KR_Z]);
+  // hrudník a břicho (vrásčitá kůže)
+  addMesh(chest, G(`krChest${L}`, () => {
+    const a = new THREE.SphereGeometry(0.17, q, Math.round(q * 0.7)); a.scale(1.15, 0.8, 0.42); a.translate(0, 0.34, -0.13);
+    const b = new THREE.SphereGeometry(0.13, q, Math.round(q * 0.7)); b.scale(1.1, 1.0, 0.45); b.translate(0, 0.14, -0.105);
+    return mergeGeos([a, b]);
+  }), sk, lite);
+  // srst trupu: sukně, záda, mohutná hříva na ramenou
+  addMesh(chest, G(`krFurTorso${L}`, () => {
+    const front = (y, a) => Math.cos(a) < -0.55 && y > 0.06 && y < 0.46;
+    const smp = [
+      ...tuftsOnProfile(KR_TORSO, n(46), 91, { y0: -0.12, y1: 0.02, L: [0.13, 0.2], R: [0.04, 0.055], down: 2.2, droop: 0.25, zs: KR_Z }),
+      ...tuftsOnProfile(KR_TORSO, n(70), 92, { y0: 0.02, y1: 0.42, L: [0.08, 0.13], R: [0.03, 0.045], down: 0.9, zs: KR_Z, skip: front }),
+      ...tuftsOnProfile(KR_TORSO, n(56), 93, { y0: 0.4, y1: 0.58, L: [0.12, 0.19], R: [0.04, 0.055], down: 0.5, droop: 0.6, zs: KR_Z, inset: 0.95, skip: (y, a) => Math.cos(a) < -0.75 && Math.abs(Math.sin(a)) < 0.4 }),
+    ];
+    return tuftCloud(smp, 94, lite);
+  }), tuft, lite);
+  // opasek, řetěz, rolnička
+  addMesh(chest, G(`krBelt${q}`, () => new THREE.CylinderGeometry(0.218, 0.226, 0.06, q + 4, 1, true)), leatherS(skin.sec), lite, [0, 0.0, 0], null, [1, 1, KR_Z * 1.05]);
+  addMesh(chest, G(`krBuckle${L}`, () => new THREE.TorusGeometry(0.028, 0.008, 6, 14)), ironS, lite, [0, 0.0, -0.168]);
+  addMesh(chest, G(`krChain${L}`, () => chainGeo(lite)), ironS, lite);
+  addMesh(chest, G(`krBell${L}`, () => bellGeo(2.1)), goldS, lite, [0.03, 0.13, -0.2]);
+  addMesh(chest, G(`krBellRing${L}`, () => new THREE.TorusGeometry(0.012, 0.004, 4, 10)), ironS, lite, [0.03, 0.205, -0.19]);
+  // březová metla
+  addMesh(chest, G(`birch${L}`, () => {
+    const list = [];
+    const rnd = rng(17);
+    for (let i = 0; i < (lite ? 5 : 8); i++) {
+      const a = rnd() * TAU, rr = rnd() * 0.02;
+      const tip = [Math.cos(a) * (0.03 + rnd() * 0.05), 0.48 + rnd() * 0.1, Math.sin(a) * (0.03 + rnd() * 0.05)];
+      list.push(taperTube([[Math.cos(a) * rr, 0, Math.sin(a) * rr], [tip[0] * 0.5, 0.26, tip[2] * 0.5], tip], 0.006, 0.0015, 4, 3));
+    }
+    return mergeGeos(list);
+  }), PM(0x5a3a22, 0.9), lite, [-0.2, -0.08, 0.17], [0.35, 0, 0.3]);
+  addMesh(chest, G(`birchTie${L}`, () => new THREE.CylinderGeometry(0.03, 0.03, 0.03, 10)), PM(0x8a1a1a, 0.7), lite, [-0.18, -0.04, 0.16], [0.35, 0, 0.3]);
+  addMesh(spine, G(`krNeck${q}`, () => new THREE.CylinderGeometry(0.075, 0.1, 0.18, q)), sk, lite, [0, 0.62, 0.01]);
+
+  // hlava
+  const head = new THREE.Group(); head.name = 'head'; head.position.y = KR.head - KR.hip; spine.add(head);
+  addMesh(head, G(`krSkull${L}`, () => {
+    const a = new THREE.SphereGeometry(0.19, q + 2, q - 2); a.scale(0.95, 1.0, 1.05); a.translate(0, 0.02, 0.01);
+    const b = new THREE.SphereGeometry(0.1, q - 2, Math.round(q * 0.6)); b.scale(0.85, 0.75, 1.4); b.translate(0, -0.06, -0.15);
+    const c = new THREE.SphereGeometry(0.075, q - 4, Math.round(q * 0.5)); c.scale(0.95, 0.55, 1.25); c.translate(0, -0.125, -0.12);
+    return mergeGeos([a, b, c]);
+  }), sk, lite);
+  addMesh(head, G(`krNosePad${L}`, () => { const g = new THREE.SphereGeometry(0.045, 12, 8); g.scale(1.15, 0.7, 0.6); return g; }), PM(new THREE.Color(skin.skin).multiplyScalar(0.45).getHex(), 0.35), lite, [0, -0.045, -0.282]);
+  addMesh(head, G(`krMouth${L}`, () => { const g = new THREE.CapsuleGeometry(0.012, 0.13, 3, 8); g.rotateZ(Math.PI / 2); g.scale(1, 1, 0.6); return g; }), PM(0x1a0404, 0.6), lite, [0, -0.1, -0.24], [0.2, 0, 0]);
+  for (const s of [-1, 1]) {
+    // obočí / nadočnicový oblouk – zamračený
+    addMesh(head, G(`krBrow${L}`, () => { const g = new THREE.CapsuleGeometry(0.03, 0.09, 3, 8); g.rotateZ(Math.PI / 2); return g; }), sk, lite, [s * 0.065, 0.06, -0.155], [0.2, s * 0.25, s * -0.35]);
+    addMesh(head, G(`krEyeSock${L}`, () => new THREE.SphereGeometry(0.032, 8, 6)), PM(0x0a0505, 0.6), lite, [s * 0.066, 0.022, -0.158], null, [1.15, 0.75, 0.6]);
+    addMesh(head, G(`krEye${L}`, () => new THREE.SphereGeometry(0.022, 8, 6)), { color: skin.eyes, glow: 2.4 }, lite, [s * 0.066, 0.022, -0.172], [0, 0, s * 0.3], [1.25, 0.7, 0.6]);
+    addMesh(head, G('krPupil', () => new THREE.SphereGeometry(0.008, 6, 4)), PM(0x000000, 0.3), lite, [s * 0.066, 0.022, -0.184], null, [0.5, 1.4, 0.5]);
+    addMesh(head, G(`nostril${L}`, () => new THREE.SphereGeometry(0.012, 6, 4)), PM(0x100505, 0.8), lite, [s * 0.022, -0.05, -0.305]);
+    addMesh(head, G(`fang${L}`, () => { const g = new THREE.ConeGeometry(0.01, 0.045, 6); g.rotateX(Math.PI); return g; }), PM(0xf0e8d4, 0.3), lite, [s * 0.04, -0.125, -0.255]);
+    addMesh(head, G(`tusk${L}`, () => new THREE.ConeGeometry(0.009, 0.035, 6)), PM(0xf0e8d4, 0.3), lite, [s * 0.055, -0.11, -0.225], [0, 0, s * -0.3]);
+    addMesh(head, G(`krEar${L}`, () => { const g = new THREE.SphereGeometry(1, 12, 8); g.scale(0.03, 0.1, 0.05); return g; }), sk, lite, [s * 0.2, 0.03, 0.03], [0.2, 0, s * 1.25]);
+    addMesh(head, G(`krHorn${s}${L}`, () => taperTube([
+      [0, 0, 0], [s * 0.05, 0.13, 0.03], [s * 0.17, 0.25, 0.1], [s * 0.3, 0.29, 0.07], [s * 0.36, 0.41, -0.01], [s * 0.33, 0.52, -0.06],
+    ], 0.052, 0.003, lite ? 12 : 22, lite ? 6 : 7, 0.07)), hornS, lite, [s * 0.09, 0.15, 0.0]);
+  }
+  // jazyk
+  addMesh(head, G(`tongue${L}`, () => taperTube([[0, -0.1, -0.25], [0.005, -0.15, -0.3], [0.015, -0.26, -0.31], [0.02, -0.37, -0.28], [0.025, -0.44, -0.25]], 0.03, 0.016, lite ? 8 : 12, lite ? 5 : 7)), PM(0xc81c36, 0.3), lite, null, null, [1, 1, 0.75]);
+  addMesh(head, G(`tongueTip${L}`, () => new THREE.SphereGeometry(0.017, 8, 6)), PM(0xc81c36, 0.3), lite, [0.025, -0.44, -0.25], null, [1, 1, 0.75]);
+  // bradka + hříva
+  addMesh(head, G(`krMane${L}`, () => {
+    const rnd = rng(55);
+    const smp = [];
+    for (let i = 0; i < n(14); i++) {
+      const x = (rnd() - 0.5) * 0.1;
+      smp.push({ pos: [x, -0.15, -0.16 + (rnd() - 0.5) * 0.04], dir: [x * 1.5, -1, -0.2], L: 0.09 + rnd() * 0.08, R: 0.02, droop: 0.1 });
+    }
+    for (let i = 0; i < n(40); i++) {
+      const a = (rnd() - 0.5) * 2.8, el = 0.35 + rnd() * 1.25;
+      const d = [Math.sin(a) * Math.sin(el), Math.cos(el), Math.cos(a) * Math.sin(el) * 0.7 + 0.45];
+      smp.push({ pos: [d[0] * 0.17, 0.02 + d[1] * 0.17, d[2] * 0.17], dir: [d[0], d[1] * 0.6 - 0.2, d[2] + 0.4], L: 0.1 + rnd() * 0.07, R: 0.03, droop: 0.6 });
+    }
+    return tuftCloud(smp, 56, lite);
+  }), tuft, lite);
+
+  const shoulders = new THREE.Group(); shoulders.name = 'shoulders'; shoulders.position.y = KR.sh - KR.hip; spine.add(shoulders);
+  buildArms(shoulders, { shX: KR.shX, lite, krampus: true, sleeve: furB, tuft, glove: sk });
+  return { root, kind: 'K' };
+}
+
+function chainGeo(lite) {
+  const list = [];
+  const A = new THREE.Vector3(-0.2, 0.5, 0), B = new THREE.Vector3(0.2, 0.04, 0);
+  const n = lite ? 8 : 10;
+  const dir = new THREE.Vector3().subVectors(B, A).normalize();
+  const base = new THREE.TorusGeometry(0.024, 0.0065, 3, lite ? 5 : 6);
+  base.scale(1.5, 1, 1);
+  for (let i = 0; i <= n; i++) {
+    const t = i / n;
+    const p = new THREE.Vector3().lerpVectors(A, B, t);
+    p.y -= Math.sin(t * Math.PI) * 0.05;
+    const r = profileR(KR_TORSO, p.y);
+    const zz = -Math.sqrt(Math.max(0, r * r - p.x * p.x)) * KR_Z - 0.035;
+    const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(1, 0, 0), dir);
+    if (i % 2) q.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI / 2));
+    list.push(placed(base.clone(), [p.x, p.y, zz], q));
+  }
+  base.dispose();
+  return mergeGeos(list);
+}
+
+// Kde je držák zbraně (v prostoru „arms“ = ramena) podle typu.
 const HOLD = {
-  long: { pos: [0.12, -0.16, -0.24] },
-  pistol: { pos: [0.05, -0.1, -0.46] },
-  knife: { pos: [0.2, -0.2, -0.34], left: [-0.26, -0.42, -0.08] },
-  nade: { pos: [0.22, -0.14, -0.32], left: [-0.24, -0.36, -0.22] },
+  long: { pos: [0.12, -0.17, -0.25] },
+  pistol: { pos: [0.05, -0.1, -0.48] },
+  knife: { pos: [0.21, -0.28, -0.3], left: [-0.24, -0.5, -0.02], free: true },
+  nade: { pos: [0.22, -0.2, -0.3], left: [-0.24, -0.46, -0.1], free: true },
 };
 const WEAPON_SCALE_3P = 1.1;
 
@@ -1654,18 +1927,29 @@ function poseArm(up, lo, target, side) {
   _S.copy(up.position);
   _T.copy(target);
   _D.subVectors(_T, _S);
-  let L = _D.length();
+  let Ld = _D.length();
   _D.normalize();
   const a = UPPER, b = LOWER;
-  L = Math.min(Math.max(L, Math.abs(a - b) + 0.01), a + b - 0.005);
-  const cosA = (a * a + L * L - b * b) / (2 * a * L);
+  Ld = Math.min(Math.max(Ld, Math.abs(a - b) + 0.01), a + b - 0.005);
+  const cosA = (a * a + Ld * Ld - b * b) / (2 * a * Ld);
   const sinA = Math.sqrt(Math.max(0, 1 - cosA * cosA));
-  _P.set(side * 0.6, -1, 0.35);
+  _P.set(side * 0.7, -1, 0.45);
   _P.addScaledVector(_D, -_P.dot(_D)).normalize();
   _E.copy(_S).addScaledVector(_D, a * cosA).addScaledVector(_P, a * sinA);
   up.quaternion.setFromUnitVectors(_Y, _P.subVectors(_E, _S).normalize());
   lo.position.copy(_E);
   lo.quaternion.setFromUnitVectors(_Y, _P.subVectors(_T, _E).normalize());
+}
+
+const clamp1 = (x) => Math.max(-1, Math.min(1, x));
+// Dvoukloubová IK v rovině (u = vpřed, v = nahoru). Vrací úhly stehna a holeně od svislice (kladné = vpřed).
+function solveLeg(L1, L2, tu, tv) {
+  let D = Math.hypot(tu, tv);
+  D = Math.min(Math.max(D, Math.abs(L1 - L2) + 1e-3), L1 + L2 - 1e-4);
+  const phi = Math.atan2(tu, -tv);
+  const a = Math.acos(clamp1((L1 * L1 + D * D - L2 * L2) / (2 * L1 * D)));
+  const b = Math.acos(clamp1((L2 * L2 + D * D - L1 * L1) / (2 * L2 * D)));
+  return [phi + a, phi - b];
 }
 
 const playerTplCache = new Map();
@@ -1675,24 +1959,33 @@ function playerTemplate(team, skinId, lite) {
   const key = `${t}:${skin.id}:${lite ? 1 : 0}`;
   let tpl = playerTplCache.get(key);
   if (!tpl) {
-    tpl = t === 'K' ? buildKrampus(skin, lite) : buildElf(skin, lite);
+    tpl = (t === 'K' ? buildKrampus(skin, lite) : buildElf(skin, lite)).root;
     // uhelná bomba na zádech
     const bomb = makeWeaponModel('bomb', 'factory', { lite }).group;
     bomb.name = 'bombBack';
-    bomb.position.set(0, 1.12, t === 'K' ? 0.27 : 0.24);
-    bomb.scale.setScalar(1.35);
+    bomb.position.set(0, 0.24, t === 'K' ? 0.25 : 0.19);
+    bomb.scale.setScalar(1.3);
     bomb.visible = false;
-    tpl.getObjectByName('body').add(bomb);
+    tpl.getObjectByName('spine').add(bomb);
     consolidate(tpl, (m) => (m.parent && m.parent.name === 'bombBack' ? null : m.material.uuid));
     playerTplCache.set(key, tpl);
   }
   return tpl;
 }
 
+const smooth = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+
 export function makePlayerModel(team, skinId = 'classic', opts = {}) {
   const lite = !!opts.lite;
+  const K = team === 'K';
+  const D = K ? KR : ELF;
   const root = playerTemplate(team, skinId, lite).clone(true);
   const body = root.getObjectByName('body');
+  const hips = root.getObjectByName('hips');
+  const spine = root.getObjectByName('spine');
+  const chest = root.getObjectByName('chest');
+  const head = root.getObjectByName('head');
+  const shoulders = root.getObjectByName('shoulders');
   const arms = root.getObjectByName('arms');
   const legL = root.getObjectByName('legL');
   const legR = root.getObjectByName('legR');
@@ -1700,22 +1993,88 @@ export function makePlayerModel(team, skinId = 'classic', opts = {}) {
   const holder = arms.getObjectByName('holder');
   const upL = arms.getObjectByName('upL'), loL = arms.getObjectByName('loL');
   const upR = arms.getObjectByName('upR'), loR = arms.getObjectByName('loR');
+  const legs = [legL, legR].map((leg) => {
+    const knee = leg.getObjectByName('knee');
+    return { leg, knee, ankle: knee.getObjectByName('ankle') };
+  });
   let curKey, curWrap, curWeapon = null;
-  const tR = new THREE.Vector3(), tL = new THREE.Vector3();
+  const st = { crouch: 0, phase: 0, walk: 0, time: 0, dead: 0 };
+  let hold = holdFor(null), holdInfo = null;
+  const baseR = new THREE.Vector3(), baseL = new THREE.Vector3(), tmp = new THREE.Vector3();
+  const shY = D.sh - D.hip;
 
-  function pose(key, hold) {
-    const h = holdFor(key);
-    holder.position.set(h.pos[0], h.pos[1], h.pos[2]);
-    holder.rotation.set(0, 0, 0);
+  function computeTargets() {
+    const h = hold;
     const sc = WEAPON_SCALE_3P;
-    tR.set(h.pos[0] + 0.0, h.pos[1] - 0.01, h.pos[2] + 0.02);
-    if (hold && hold.left) tL.set(h.pos[0] + hold.left[0] * sc, h.pos[1] + hold.left[1] * sc - 0.02, h.pos[2] + hold.left[2] * sc);
-    else if (hold && hold.type === 'pistol') tL.set(h.pos[0] - 0.045, h.pos[1] - 0.03, h.pos[2] + 0.03);
-    else if (h.left) tL.set(h.left[0], h.left[1], h.left[2]);
-    else tL.set(-0.24, -0.4, -0.15);
-    // ruka sedí na konci předloktí – posuň cíl o kousek dozadu
-    poseArm(upR, loR, tR, 1);
-    poseArm(upL, loL, tL, -1);
+    baseR.set(h.pos[0], h.pos[1] - 0.01, h.pos[2] + 0.03);
+    if (holdInfo && holdInfo.left) baseL.set(h.pos[0] + holdInfo.left[0] * sc, h.pos[1] + holdInfo.left[1] * sc - 0.02, h.pos[2] + holdInfo.left[2] * sc + 0.02);
+    else if (holdInfo && holdInfo.type === 'pistol') baseL.set(h.pos[0] - 0.045, h.pos[1] - 0.03, h.pos[2] + 0.04);
+    else if (h.left) baseL.set(h.left[0], h.left[1], h.left[2]);
+    else baseL.set(-0.24, -0.46, -0.1);
+  }
+
+  // Složí výsledný postoj z podřepu, chůze, dýchání a pádu.
+  function apply() {
+    const dead = st.dead;
+    const buckle = dead <= 0 ? 0 : (dead < 0.45 ? smooth(0, 0.45, dead) * 0.55 : 0.55 - smooth(0.45, 1, dead) * 0.35);
+    const c = Math.max(st.crouch, buckle);
+    const a = st.walk * (1 - dead);
+    const ph = st.phase;
+    const s = Math.sin(ph);
+    const bob = a * 0.035 * (Math.abs(Math.cos(ph)) - 0.6);
+    const hipY = D.hip - D.drop * c + bob;
+    hips.position.y = hipY;
+    const lean = D.lean0 + 0.18 * c + 0.05 * a;
+    spine.rotation.x = -lean;
+    spine.rotation.y = 0.05 * s * a;
+    hips.rotation.y = -0.07 * s * a;
+    // nohy
+    for (let i = 0; i < 2; i++) {
+      const sg = i === 0 ? 1 : -1;
+      const ls = Math.sin(ph + (i ? Math.PI : 0));
+      const lc = Math.cos(ph + (i ? Math.PI : 0));
+      const swing = ls * 0.5 * a;
+      const bend = (0.06 + 0.8 * Math.max(0, lc)) * a;
+      const roll = 0.3 * ls * a;
+      let th, sh;
+      if (K) {
+        [th, sh] = solveLeg(KR.L1, KR.L2, KR.hockU, -(hipY - KR.meta - KR.hoof));
+      } else {
+        [th, sh] = solveLeg(ELF.L1, ELF.L2, 0, -(hipY - ELF.ankle));
+      }
+      th += swing; sh += swing - bend;
+      const L = legs[i];
+      L.leg.rotation.x = th;
+      L.knee.rotation.x = sh - th;
+      L.ankle.rotation.x = -sh + roll + (K ? 0 : 0);
+      L.leg.rotation.z = sg * (-0.03 - 0.25 * smooth(0.5, 1, dead));
+    }
+    // ramena: kompenzace náklonu trupu + mávání při pádu
+    const breath = Math.sin(st.time * 1.7) * (1 - dead);
+    chest.scale.set(1 + 0.01 * breath, 1 + 0.005 * breath, 1 + 0.018 * breath);
+    shoulders.position.y = shY + 0.004 * breath;
+    shoulders.rotation.x = lean + 1.3 * smooth(0.3, 1, dead);
+    shoulders.rotation.z = 0;
+    head.rotation.x = 0.025 * Math.sin(st.time * 0.55) * (1 - dead) + 0.5 * smooth(0.4, 1, dead) + lean * 0.6;
+    head.rotation.z = 0.35 * smooth(0.5, 1, dead);
+    // ruce: volná ruka se při chůzi pohupuje
+    if (hold.free) {
+      tmp.copy(baseL); tmp.z += s * 0.16 * a; tmp.y += Math.abs(s) * 0.03 * a;
+      poseArm(upL, loL, tmp, -1);
+      holder.position.set(hold.pos[0], hold.pos[1], hold.pos[2] - s * 0.08 * a);
+      tmp.copy(baseR); tmp.z -= s * 0.08 * a;
+      poseArm(upR, loR, tmp, 1);
+    } else {
+      holder.position.set(hold.pos[0], hold.pos[1], hold.pos[2]);
+      poseArm(upR, loR, baseR, 1);
+      poseArm(upL, loL, baseL, -1);
+    }
+    // pád na záda (otáčí se kolem chodidel)
+    const tip = Math.pow(smooth(0.12, 1, dead), 1.4) * (Math.PI / 2 - 0.1);
+    body.rotation.x = tip;
+    body.rotation.z = 0.12 * smooth(0.3, 1, dead);
+    body.position.y = 0.12 * (tip / (Math.PI / 2));
+    body.position.z = 0.08 * (tip / (Math.PI / 2));
   }
 
   const model = {
@@ -1727,29 +2086,50 @@ export function makePlayerModel(team, skinId = 'classic', opts = {}) {
       if (key === curKey && w === curWrap) return;
       curKey = key; curWrap = w;
       if (curWeapon) { curWeapon.dispose(); curWeapon = null; }
-      if (!key) { model.muzzle = null; model.weaponKey = null; pose(null, null); return; }
-      curWeapon = makeWeaponModel(key, w, { lite });
-      curWeapon.group.scale.setScalar(WEAPON_SCALE_3P);
-      holder.add(curWeapon.group);
-      model.muzzle = curWeapon.muzzle;
-      model.weaponKey = key;
-      pose(key, curWeapon.hold);
+      hold = holdFor(key);
+      holdInfo = null;
+      if (key) {
+        curWeapon = makeWeaponModel(key, w, { lite });
+        curWeapon.group.scale.setScalar(WEAPON_SCALE_3P);
+        holder.add(curWeapon.group);
+        holdInfo = curWeapon.hold;
+        model.muzzle = curWeapon.muzzle;
+        model.weaponKey = key;
+      } else {
+        model.muzzle = null;
+        model.weaponKey = null;
+      }
+      computeTargets();
+      apply();
     },
+    // phase = fáze kroku (rad), amount 0..1 = intenzita chůze
     setWalk(phase, amount = 1) {
-      const a = Math.max(0, Math.min(1, amount));
-      const s = Math.sin(phase);
-      legL.rotation.x = s * 0.6 * a;
-      legR.rotation.x = -s * 0.6 * a;
-      body.position.y = Math.abs(Math.cos(phase)) * 0.035 * a;
-      arms.position.y = 1.32 + Math.sin(phase * 2) * 0.012 * a;
-      body.rotation.z = s * 0.025 * a;
+      st.phase = phase || 0;
+      st.walk = Math.max(0, Math.min(1, amount || 0));
+      apply();
+    },
+    // f: 0 = stojí, 1 = v podřepu (pokrčená kolena, snížené boky)
+    setCrouch(f) {
+      st.crouch = Math.max(0, Math.min(1, f || 0));
+      apply();
+    },
+    // time v sekundách – jemné dýchání a pohyb hlavy
+    setIdle(time) {
+      st.time = time || 0;
+      apply();
+    },
+    // f: 0 = živý, 1 = leží na zádech
+    setDead(f) {
+      st.dead = Math.max(0, Math.min(1, f || 0));
+      apply();
     },
     dispose() {
       if (curWeapon) { curWeapon.dispose(); curWeapon = null; }
       root.removeFromParent();
     },
   };
-  pose(null, null);
+  computeTargets();
+  apply();
   return model;
 }
 
@@ -1760,21 +2140,26 @@ export function makeViewHands(team, skinId = 'classic', opts = {}) {
   const k = team === 'K';
   const group = new THREE.Group();
   group.name = 'viewHands';
-  const sleeve = PM(skin.main, 0.92);
-  const glove = k ? PM(skin.skin, 0.65) : (skin.beard ? PM(0xffffff, 0.8) : (skin.icing ? PM(skin.skin, 0.6) : PM(skin.sec, 0.75)));
-  const cuff = k ? PM(skin.fur, 1, { flat: true }) : PM(skin.icing ? 0xfbf7f0 : skin.trim, 0.95);
-  const o = { krampus: k, glove, lite, claws: k };
+  const santa = skin.hat === 'santa';
+  const sleeve = k ? furBaseS(skin.main, [6, 4]) : (santa ? velvetS(skin.main) : clothS(skin.main, lite, [6, 6]));
+  const gloveC = santa ? '#ffffff' : (skin.icing ? skin.skin : skin.sec);
+  const glove = k ? { color: skin.skin, r: 0.6, nrm: 'wrinkle', ns: 0.8, rep: [3, 3] } : (skin.icing ? skinS(skin.skin) : leatherS(gloveC));
+  const cuff = k ? null : (skin.icing ? PM(0xfbf7f0, 0.4) : trimFurS(skin.trim));
+  const tuft = k ? tuftS(skin.fur, skin.id === 'ember' ? { emissive: 0xff3a00, ei: 0.4 } : {}) : null;
+  const o = { krampus: k, glove, cuff, lite };
+  const q = lite ? 10 : 18;
   const arm = (hand, dir) => {
     const d = new THREE.Vector3(...dir).normalize();
     const g = new THREE.Group();
     const len = 0.42;
     g.position.set(hand[0] + d.x * len, hand[1] + d.y * len, hand[2] + d.z * len);
     g.quaternion.setFromUnitVectors(_Y, d.clone().negate());
-    const r = k ? 0.06 : 0.05;
-    addMesh(g, G('vmSleeve' + (k ? 'K' : 'E'), () => capsuleAlongY(r, len - 0.02, 12)), sleeve, lite);
-    if (k) addMesh(g, G('vmFur', () => furLimbGeo(len - 0.06, r, 18, 61, 0.8)), cuff, lite);
-    else addMesh(g, G('vmCuff', () => { const t = new THREE.TorusGeometry(0.05, 0.016, 6, 14); t.rotateX(Math.PI / 2); return t; }), cuff, lite, [0, len - 0.07, 0]);
-    addHand(g, o, len);
+    addMesh(g, G(`vmSleeve${k ? 'K' : 'E'}${q}`, () => (k
+      ? limbLathe([[0.001, -0.05], [0.075, -0.04], [0.072, 0.12], [0.058, 0.3], [0.048, 0.4], [0.001, 0.41]], q)
+      : limbLathe([[0.001, -0.05], [0.064, -0.04], [0.06, 0.12], [0.052, 0.3], [0.05, 0.36], [0.058, 0.38], [0.001, 0.39]], q))), sleeve, lite);
+    if (k) addMesh(g, G(`vmFur${lite ? 'L' : 'S'}`, () => tuftCloud(tuftsOnProfile([[0.07, 0], [0.05, 0.38]], lite ? 10 : 30, 61, { y0: 0.0, y1: 0.36, L: [0.05, 0.08], R: [0.018, 0.026], down: -1.6, droop: 0.25 }), 61, lite)), tuft, lite);
+    else addMesh(g, G(`vmCuff${q}`, () => { const t = new THREE.TorusGeometry(0.058, 0.02, 8, q + 4); t.rotateX(Math.PI / 2); return t; }), cuff, lite, [0, 0.36, 0]);
+    addHand(g, o, len - 0.01);
     g.traverse((m) => { if (m.isMesh) m.castShadow = false; });
     group.add(g);
     return g;
