@@ -1,0 +1,19 @@
+{
+  "name": "vanocni-strelba",
+  "version": "1.0.0",
+  "description": "Vánoční týmová multiplayer střílečka v prohlížeči",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node test/server-test.js && node test/bomb-test.js"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "three": "^0.187.0",
+    "ws": "^8.23.3"
+  },
+  "type": "module",
+  "engines": {
+    "node": ">=18"
+  }
+}

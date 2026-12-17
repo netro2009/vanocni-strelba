@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Vánoční střílečka – Skřítci vs. Krampusové</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎄</text></svg>">
+  <link rel="stylesheet" href="/style.css">
+  <script type="importmap">
+    { "imports": { "three": "/vendor/three.module.js" } }
+  </script>
+</head>
+<body>
+  <canvas id="game"></canvas>
+
+  <!-- ===================== HUD ===================== -->
+  <div id="hud" class="hidden">
+    <div id="crosshair"><i class="c-t"></i><i class="c-b"></i><i class="c-l"></i><i class="c-r"></i></div>
+    <div id="hitmarker"></div>
+    <div id="scope" class="hidden"></div>
+    <div id="damage-flash"></div>
+    <div id="dmg-dirs"></div>
+
+    <canvas id="radar" width="180" height="180"></canvas>
+
+    <div id="top">
+      <div class="team-score e"><span id="score-e">0</span><small>Skřítci</small><div id="alive-e" class="alive-dots"></div></div>
+      <div id="timer-box"><div id="timer">0:00</div><div id="round-info">Rozcvička</div></div>
+      <div class="team-score k"><span id="score-k">0</span><small>Krampusové</small><div id="alive-k" class="alive-dots"></div></div>
+    </div>
+
+    <div id="killfeed"></div>
+    <div id="center-msg"></div>
+    <div id="notice"></div>
+    <div id="progress" class="hidden"><div id="progress-label"></div><div class="bar"><div id="progress-fill"></div></div></div>
+    <div id="bomb-hint" class="hidden"></div>
+    <div id="spectate" class="hidden"></div>
+
+    <div id="bottom-left">
+      <div class="stat"><span class="icon">❤</span><span id="hp">100</span></div>
+      <div class="stat"><span class="icon">🧶</span><span id="armor">0</span></div>
+    </div>
+    <div id="money">$<span id="money-val">0</span><div id="buy-hint">B – obchod</div></div>
+    <div id="bottom-right">
+      <div id="weapon-name">Rolničková pistole</div>
+      <div id="ammo"><span id="ammo-mag">12</span><small> / <span id="ammo-res">48</span></small></div>
+      <div id="slots"></div>
+    </div>
+
+    <div id="chat">
+      <div id="chat-log"></div>
+      <input id="chat-input" class="hidden" maxlength="120" placeholder="Napiš zprávu a stiskni Enter…" autocomplete="off">
+    </div>
+  </div>
+
+  <!-- ===================== Hlavní menu ===================== -->
+  <div id="menu" class="overlay">
+    <div class="panel menu-panel">
+      <h1>🎄 Vánoční střílečka</h1>
+      <p class="sub">Skřítci vs. Krampusové · týmová multiplayer akce v zasněžené vesnici</p>
+      <label>Tvoje přezdívka
+        <input id="name-input" maxlength="16" placeholder="např. Rolnička" autocomplete="off">
+      </label>
+      <div class="team-pick">
+        <button class="team-btn e" data-team="E"><b>Skřítci</b><span>Brání stromy, zneškodňují bombu</span></button>
+        <button class="team-btn k" data-team="K"><b>Krampusové</b><span>Pokládají uhelnou bombu</span></button>
+      </div>
+      <button class="ghost" data-team="auto">Automaticky (vyrovnat týmy)</button>
+      <div id="menu-status"></div>
+      <details class="controls">
+        <summary>Ovládání</summary>
+        <ul>
+          <li><b>WASD</b> pohyb · <b>Mezerník</b> skok · <b>Ctrl / C</b> podřep · <b>Shift</b> tichá chůze</li>
+          <li><b>Levé tlačítko</b> střelba / hod · <b>Pravé</b> zaměřovač (odstřelovačka)</li>
+          <li><b>R</b> přebít · <b>1–4</b> zbraně · <b>Q</b> předchozí zbraň · <b>kolečko</b> přepínání</li>
+          <li><b>B</b> obchod · <b>E</b> (držet) položit / zneškodnit bombu</li>
+          <li><b>Tab</b> skóre · <b>Y</b> chat · <b>M</b> změna týmu · <b>Esc</b> pauza</li>
+        </ul>
+      </details>
+    </div>
+  </div>
+
+  <!-- ===================== Pauza ===================== -->
+  <div id="pause" class="overlay hidden">
+    <div class="panel">
+      <h2>Pauza</h2>
+      <p class="sub">Hra běží dál – kamarádi nečekají!</p>
+      <button id="resume-btn">Pokračovat ve hře</button>
+      <button id="team-btn" class="ghost">Změnit tým (M)</button>
+      <label class="slider">Citlivost myši <input id="sens" type="range" min="0.2" max="4" step="0.05"><span id="sens-val"></span></label>
+      <label class="slider">Hlasitost <input id="vol" type="range" min="0" max="1" step="0.05"><span id="vol-val"></span></label>
+      <p class="sub small">Pozvi kamarády: pošli jim adresu <b id="share-url"></b></p>
+    </div>
+  </div>
+
+  <!-- ===================== Výběr týmu ===================== -->
+  <div id="team-menu" class="overlay hidden">
+    <div class="panel">
+      <h2>Vyber tým</h2>
+      <div class="team-pick">
+        <button class="team-btn e" data-switch="E"><b>Skřítci</b><span id="tm-e-count"></span></button>
+        <button class="team-btn k" data-switch="K"><b>Krampusové</b><span id="tm-k-count"></span></button>
+      </div>
+      <button class="ghost" data-switch="S">Jen se dívat</button>
+      <button class="ghost" id="team-close">Zavřít</button>
+    </div>
+  </div>
+
+  <!-- ===================== Obchod ===================== -->
+  <div id="buy-menu" class="overlay hidden">
+    <div class="panel buy-panel">
+      <h2>Vánoční obchod <span id="buy-money"></span></h2>
+      <div id="buy-items"></div>
+      <p class="sub small">Klikni nebo stiskni číslo · B / Esc zavře</p>
+    </div>
+  </div>
+
+  <!-- ===================== Skóre ===================== -->
+  <div id="scoreboard" class="hidden">
+    <div class="sb-team e"><h3>Skřítci <span id="sb-score-e"></span></h3><table><thead><tr><th>Hráč</th><th>Zabití</th><th>Smrti</th><th>Ping</th></tr></thead><tbody id="sb-e"></tbody></table></div>
+    <div class="sb-team k"><h3>Krampusové <span id="sb-score-k"></span></h3><table><thead><tr><th>Hráč</th><th>Zabití</th><th>Smrti</th><th>Ping</th></tr></thead><tbody id="sb-k"></tbody></table></div>
+    <div id="sb-spec"></div>
+  </div>
+
+  <div id="click-to-play" class="hidden">Klikni pro ovládání myší</div>
+
+  <script type="module" src="/js/main.js"></script>
+</body>
+</html>
