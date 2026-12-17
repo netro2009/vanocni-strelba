@@ -62,11 +62,20 @@ try {
   const b = new Client('Beta');
   await a.open();
   await b.open();
-  a.send({ t: 'join', name: 'Alfa<script>', team: 'E' });
+  a.send({ t: 'join', name: 'Alfa<script>', team: 'E', cos: { skin: { E: 'santa', K: 'neexistuje' }, wraps: { pistol: 'gold', rifle: 'hack' } } });
   await waitFor(() => a.self() && a.self().a, 3000, 'spawn A');
   check(a.self() && a.self().a === 1 && a.self().tm === 'E', 'hráč A je ve hře za skřítky (rozcvička)');
   check(a.self() && a.self().n === 'Alfascript', 'jméno je očištěné od < >');
   check(a.snap.st === 'warmup', 'stav = rozcvička');
+  check(a.self().sk === 'santa' && a.self().wr === 'gold', `skin a wrap ve snapshotu (${a.self().sk}, ${a.self().wr})`);
+  check(a.snap.map === 'vesnice', 'výchozí mapa vesnice');
+  // hlasování o mapě během rozcvičky (1 hráč = většina)
+  a.send({ t: 'vote', map: 'dilna' });
+  check(await waitFor(() => a.snap.map === 'dilna', 2000), 'hlasováním se přepnulo na Santovu dílnu');
+  check(await waitFor(() => a.self() && a.self().a === 1, 2000), 'po změně mapy hráč znovu ožil');
+  a.send({ t: 'vote', map: 'vesnice' });
+  check(await waitFor(() => a.snap.map === 'vesnice', 2000), 'a zpět na vesnici');
+  await waitFor(() => a.self() && a.self().a === 1, 2000);
 
   b.send({ t: 'join', name: 'Beta', team: 'K' });
   check(await waitFor(() => a.has('announce'), 3000, 'oznámení'), 'oznámení o startu zápasu');
@@ -86,9 +95,9 @@ try {
   check(await waitFor(() => a.snap.st === 'live', 9000, 'live'), 'kolo běží (live)');
 
   // Postavíme hráče proti sobě na volném místě a A střelí B do hlavy.
-  // Volné místo: x = 0, z = -16 (mezi radnicí a domy na severu) – A na z=-18, B na z=-12
+  // Volné místo mezi radnicí a severními domy – A na z=-24, B na z=-17
   const place = async (c, x, z) => {
-    for (let step = 0; step < 200; step++) {
+    for (let step = 0; step < 500; step++) {
       const s = c.self();
       const dx = x - s.x, dz = z - s.z;
       const d = Math.hypot(dx, dz);
@@ -100,11 +109,11 @@ try {
   };
   const route = async (c, pts) => { for (const [x, z] of pts) await place(c, x, z); };
   await Promise.all([
-    route(a, [[0, -34], [0, -18]]),
-    route(b, [[10, 34], [10, 21], [21.2, 21], [21.2, -4], [9.5, -4], [9.5, -12], [0, -12]]),
+    route(a, [[2, -40], [0, -24]]),
+    route(b, [[12.2, 46], [12.2, -17], [0, -17]]),
   ]);
   await sleep(300);
-  check(Math.abs(a.self().z + 18) < 0.2 && Math.abs(b.self().z + 12) < 0.2, `pozice nastaveny (A z=${a.self().z}, B z=${b.self().z})`);
+  check(Math.abs(a.self().z + 24) < 0.2 && Math.abs(b.self().z + 17) < 0.2, `pozice nastaveny (A z=${a.self().z}, B z=${b.self().z})`);
 
   // anti-teleport
   const before = a.me.tp;
@@ -113,7 +122,7 @@ try {
   check(a.me.tp !== before && Math.abs(a.self().x) < 0.5, 'teleport odmítnut, hráč vrácen');
 
   // Hlava B: oko A na y=1.62, hlava B na y=1.6, vzdálenost 6 m ve směru +z
-  const head = (dy) => { const d = [0, dy, 6]; const l = Math.hypot(...d); return d.map((v) => v / l); };
+  const head = (dy) => { const d = [0, dy, 7]; const l = Math.hypot(...d); return d.map((v) => v / l); };
   a.send({ t: 'switch', w: 'magnum' });
   await sleep(350);
   a.send({ t: 'shoot', seq: 1, time: Date.now(), dirs: [head(1.6 - 1.62)] });
@@ -121,6 +130,7 @@ try {
   const hit = a.msgs.find((m) => m.t === 'hit');
   check(hit && hit.h === 1 && hit.k === 1, `zásah do hlavy zabil (poškození ${hit && hit.d})`);
   check(await waitFor(() => a.has('kill'), 2000), 'zpráva o zabití rozeslána');
+  await waitFor(() => a.me.ammo.magnum && a.me.ammo.magnum.mag === 6, 1000);
   check(a.me.ammo.magnum.mag === 6, `ubyl náboj (${a.me.ammo.magnum.mag}/7)`);
   check(await waitFor(() => a.has('roundEnd'), 3000, 'roundEnd'), 'konec kola po vyřazení');
   const re = a.msgs.find((m) => m.t === 'roundEnd');
@@ -136,8 +146,8 @@ try {
 
   // granát: B v nákupní době koupí granát
   b.send({ t: 'buy', item: 'grenade' });
-  await waitFor(() => b.me.gr === 1, 2000);
-  check(b.me.gr === 1, 'nákup granátu');
+  await waitFor(() => b.me.nd.grenade === 1, 2000);
+  check(b.me.nd.grenade === 1, 'nákup granátu');
   b.send({ t: 'switch', w: 'grenade' });
   await waitFor(() => b.me.cur === 'grenade', 1000);
   check(b.me.cur === 'grenade', 'přepnutí na granát');
@@ -145,7 +155,23 @@ try {
   b.send({ t: 'throw', dir: [0, 0.3, -1] });
   check(await waitFor(() => a.snap.g.length > 0, 1500), 'granát letí');
   check(await waitFor(() => a.has('boom'), 3000), 'granát vybuchl');
-  check(b.me.gr === 0 && b.me.cur !== 'grenade', 'granát spotřebován, zbraň přepnuta');
+  check(b.me.nd.grenade === 0 && b.me.cur !== 'grenade', 'granát spotřebován, zbraň přepnuta');
+
+  // sněhová clona a prskavka (B má po nákupu granátu ještě peníze?)
+  b.send({ t: 'buy', item: 'smoke' });
+  b.send({ t: 'buy', item: 'flash' });
+  await waitFor(() => b.me.nd.smoke === 1 && b.me.nd.flash === 1, 2000);
+  check(b.me.nd.smoke === 1 && b.me.nd.flash === 1, `nákup kouře a prskavky (peníze ${b.me.$})`);
+  b.send({ t: 'switch', w: 'smoke' });
+  await waitFor(() => b.me.cur === 'smoke', 1000);
+  await sleep(700);
+  b.send({ t: 'throw', dir: [0, 0.2, -1], power: 'near', vel: [0, 0, 0] });
+  check(await waitFor(() => a.has('smoke'), 3000), 'sněhová clona se rozvinula');
+  check(await waitFor(() => a.snap.sm.length === 1 && a.snap.sm[0].tl > 10, 1000), 'kouř je ve snapshotu a trvá');
+  check(b.me.cur === 'flash', 'po hodu se vybral další granát (prskavka)');
+  await sleep(700);
+  b.send({ t: 'throw', dir: [0, 0.2, -1], power: 'far', vel: [0, 0, 0] });
+  check(await waitFor(() => a.has('flash'), 3000), 'prskavka vybuchla');
 
   // chat
   a.send({ t: 'chat', m: 'Veselé Vánoce!' });

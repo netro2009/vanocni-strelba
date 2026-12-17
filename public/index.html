@@ -2,12 +2,16 @@
 <html lang="cs">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="theme-color" content="#08122a">
   <title>Vánoční střílečka – Skřítci vs. Krampusové</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎄</text></svg>">
   <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/touch.css">
   <script type="importmap">
-    { "imports": { "three": "/vendor/three.module.js" } }
+    { "imports": { "three": "/vendor/three.module.js", "three/addons/": "/addons/" } }
   </script>
 </head>
 <body>
@@ -15,17 +19,21 @@
 
   <!-- ===================== HUD ===================== -->
   <div id="hud" class="hidden">
-    <div id="crosshair"><i class="c-t"></i><i class="c-b"></i><i class="c-l"></i><i class="c-r"></i></div>
+    <div id="crosshair"><i class="c-t"></i><i class="c-b"></i><i class="c-l"></i><i class="c-r"></i><i class="c-dot"></i></div>
     <div id="hitmarker"></div>
+    <div id="dmg-numbers"></div>
     <div id="scope" class="hidden"></div>
     <div id="damage-flash"></div>
+    <div id="flashbang"></div>
     <div id="dmg-dirs"></div>
+    <div id="stamina" title="Výdrž pro sprint"><div id="stamina-fill"></div></div>
 
     <canvas id="radar" width="180" height="180"></canvas>
+    <div id="fps" class="hidden"></div>
 
     <div id="top">
       <div class="team-score e"><span id="score-e">0</span><small>Skřítci</small><div id="alive-e" class="alive-dots"></div></div>
-      <div id="timer-box"><div id="timer">0:00</div><div id="round-info">Rozcvička</div></div>
+      <div id="timer-box"><div id="timer">0:00</div><div id="round-info">Rozcvička</div><div id="map-name"></div></div>
       <div class="team-score k"><span id="score-k">0</span><small>Krampusové</small><div id="alive-k" class="alive-dots"></div></div>
     </div>
 
@@ -35,13 +43,15 @@
     <div id="progress" class="hidden"><div id="progress-label"></div><div class="bar"><div id="progress-fill"></div></div></div>
     <div id="bomb-hint" class="hidden"></div>
     <div id="spectate" class="hidden"></div>
+    <div id="keyhelp"></div>
 
     <div id="bottom-left">
       <div class="stat"><span class="icon">❤</span><span id="hp">100</span></div>
       <div class="stat"><span class="icon">🧶</span><span id="armor">0</span></div>
     </div>
-    <div id="money">$<span id="money-val">0</span><div id="buy-hint">B – obchod</div></div>
+    <div id="money">$<span id="money-val">0</span><div id="buy-hint"></div></div>
     <div id="bottom-right">
+      <div id="prompts"></div>
       <div id="weapon-name">Rolničková pistole</div>
       <div id="ammo"><span id="ammo-mag">12</span><small> / <span id="ammo-res">48</span></small></div>
       <div id="slots"></div>
@@ -57,7 +67,7 @@
   <div id="menu" class="overlay">
     <div class="panel menu-panel">
       <h1>🎄 Vánoční střílečka</h1>
-      <p class="sub">Skřítci vs. Krampusové · týmová multiplayer akce v zasněžené vesnici</p>
+      <p class="sub">Skřítci vs. Krampusové · týmová multiplayer akce · <span id="menu-map">načítám mapu…</span></p>
       <label>Tvoje přezdívka
         <input id="name-input" maxlength="16" placeholder="např. Rolnička" autocomplete="off">
       </label>
@@ -66,30 +76,52 @@
         <button class="team-btn k" data-team="K"><b>Krampusové</b><span>Pokládají uhelnou bombu</span></button>
       </div>
       <button class="ghost" data-team="auto">Automaticky (vyrovnat týmy)</button>
+      <div class="row2">
+        <button class="ghost" id="menu-locker">👕 Šatna – skiny a wrapy</button>
+        <button class="ghost" id="menu-settings">⚙ Nastavení a klávesy</button>
+      </div>
       <div id="menu-status"></div>
-      <details class="controls">
-        <summary>Ovládání</summary>
-        <ul>
-          <li><b>WASD</b> pohyb · <b>Mezerník</b> skok · <b>Ctrl / C</b> podřep · <b>Shift</b> tichá chůze</li>
-          <li><b>Levé tlačítko</b> střelba / hod · <b>Pravé</b> zaměřovač (odstřelovačka)</li>
-          <li><b>R</b> přebít · <b>1–4</b> zbraně · <b>Q</b> předchozí zbraň · <b>kolečko</b> přepínání</li>
-          <li><b>B</b> obchod · <b>E</b> (držet) položit / zneškodnit bombu</li>
-          <li><b>Tab</b> skóre · <b>Y</b> chat · <b>M</b> změna týmu · <b>Esc</b> pauza</li>
-        </ul>
-      </details>
+      <div id="menu-controls" class="controls"></div>
     </div>
   </div>
 
-  <!-- ===================== Pauza ===================== -->
+  <!-- ===================== Pauza / nastavení ===================== -->
   <div id="pause" class="overlay hidden">
-    <div class="panel">
-      <h2>Pauza</h2>
-      <p class="sub">Hra běží dál – kamarádi nečekají!</p>
-      <button id="resume-btn">Pokračovat ve hře</button>
-      <button id="team-btn" class="ghost">Změnit tým (M)</button>
-      <label class="slider">Citlivost myši <input id="sens" type="range" min="0.2" max="4" step="0.05"><span id="sens-val"></span></label>
-      <label class="slider">Hlasitost <input id="vol" type="range" min="0" max="1" step="0.05"><span id="vol-val"></span></label>
-      <p class="sub small">Pozvi kamarády: pošli jim adresu <b id="share-url"></b></p>
+    <div class="panel wide">
+      <h2>Menu</h2>
+      <div class="row2">
+        <button id="resume-btn">▶ Pokračovat ve hře</button>
+        <button id="pause-leave" class="ghost">⏏ Hlavní menu</button>
+      </div>
+      <div class="row4">
+        <button id="team-btn" class="ghost">👥 Tým</button>
+        <button id="map-btn" class="ghost">🗺 Mapa</button>
+        <button id="locker-btn" class="ghost">👕 Šatna</button>
+        <button id="full-btn" class="ghost">⛶ Celá obrazovka</button>
+      </div>
+      <div class="tabs">
+        <button class="tab active" data-tab="tab-game">Hra a grafika</button>
+        <button class="tab" data-tab="tab-keys">Klávesy</button>
+      </div>
+      <div id="tab-game" class="tab-body">
+        <label class="slider">Citlivost myši <input id="sens" type="range" min="0.1" max="4" step="0.05"><span id="sens-val"></span></label>
+        <label class="slider">Citlivost dotyku <input id="tsens" type="range" min="0.2" max="3" step="0.05"><span id="tsens-val"></span></label>
+        <label class="slider">Zorné pole (FOV) <input id="fov" type="range" min="65" max="105" step="1"><span id="fov-val"></span></label>
+        <label class="slider">Hlasitost <input id="vol" type="range" min="0" max="1" step="0.05"><span id="vol-val"></span></label>
+        <label class="slider">Kvalita grafiky
+          <select id="quality"><option value="high">Vysoká (stíny, záře)</option><option value="medium">Střední (stíny)</option><option value="low">Nízká (pro telefon)</option></select>
+        </label>
+        <label class="check"><input id="invert" type="checkbox"> Obrácená osa Y</label>
+        <label class="check"><input id="ctoggle" type="checkbox"> Podřep přepínáním (ne držením)</label>
+        <label class="check"><input id="hints" type="checkbox"> Zobrazovat nápovědu kláves</label>
+        <label class="check"><input id="fpsbox" type="checkbox"> Ukazovat FPS</label>
+      </div>
+      <div id="tab-keys" class="tab-body hidden">
+        <p class="sub small">Klikni na klávesu a stiskni novou. Esc zruší změnu.</p>
+        <div id="bind-list"></div>
+        <button id="bind-reset" class="ghost">Obnovit výchozí klávesy</button>
+      </div>
+      <p class="sub small">Pozvi kamarády – pošli jim adresu: <b id="share-url"></b></p>
     </div>
   </div>
 
@@ -102,7 +134,33 @@
         <button class="team-btn k" data-switch="K"><b>Krampusové</b><span id="tm-k-count"></span></button>
       </div>
       <button class="ghost" data-switch="S">Jen se dívat</button>
-      <button class="ghost" id="team-close">Zavřít</button>
+      <button class="ghost close-btn">Zavřít</button>
+    </div>
+  </div>
+
+  <!-- ===================== Mapa ===================== -->
+  <div id="map-menu" class="overlay hidden">
+    <div class="panel wide">
+      <h2>🗺 Hlasování o mapě</h2>
+      <p class="sub small">Při rozcvičce se mapa změní hned, jakmile pro ni hlasuje většina hráčů. Během zápasu vyhraje mapa s nejvíce hlasy po jeho konci.</p>
+      <div id="map-list"></div>
+      <button class="ghost close-btn">Zavřít</button>
+    </div>
+  </div>
+
+  <!-- ===================== Šatna ===================== -->
+  <div id="locker" class="overlay hidden">
+    <div class="panel wide locker-panel">
+      <h2>👕 Šatna</h2>
+      <div class="tabs">
+        <button class="tab active" data-ltab="skins">Postavy</button>
+        <button class="tab" data-ltab="wraps">Wrapy zbraní</button>
+      </div>
+      <div class="locker-body">
+        <canvas id="locker-canvas" width="360" height="360"></canvas>
+        <div id="locker-options"></div>
+      </div>
+      <button class="ghost close-btn">Hotovo</button>
     </div>
   </div>
 
@@ -111,7 +169,8 @@
     <div class="panel buy-panel">
       <h2>Vánoční obchod <span id="buy-money"></span></h2>
       <div id="buy-items"></div>
-      <p class="sub small">Klikni nebo stiskni číslo · B / Esc zavře</p>
+      <p class="sub small" id="buy-foot">Klikni nebo stiskni číslo · B / Esc zavře</p>
+      <button class="ghost close-btn">Zavřít</button>
     </div>
   </div>
 
@@ -123,6 +182,7 @@
   </div>
 
   <div id="click-to-play" class="hidden">Klikni pro ovládání myší</div>
+  <div id="loading" class="hidden">Stavím mapu…</div>
 
   <script type="module" src="/js/main.js"></script>
 </body>

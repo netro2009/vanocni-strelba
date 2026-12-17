@@ -5,10 +5,13 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import {
-  TICK_RATE, PLAYER, TEAMS, OTHER_TEAM, WEAPONS, EQUIPMENT, ROUND, ECON, BOMB, hitbox,
+  TICK_RATE, PLAYER, TEAMS, OTHER_TEAM, WEAPONS, NADES, EQUIPMENT, ROUND, ECON, BOMB, hitbox,
 } from './shared/constants.js';
-import { SPAWNS, SITES, BUY_ZONES, WORLD } from './shared/map.js';
-import { raycastWorld, rayAABB, raySphere, moveAABB, isFree } from './shared/physics.js';
+import { SPAWNS, SITES, BUY_ZONES, WORLD, MAPS, MAP_IDS, DEFAULT_MAP, loadMap } from './shared/map.js';
+import {
+  raycastWorld, rayAABB, raySphere, isFree, lineOfSight, throwStart, stepGrenade,
+} from './shared/physics.js';
+import { cleanCosmetics } from './shared/cosmetics.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT) || 3000;
@@ -27,6 +30,7 @@ const MIME = {
 const ROUTES = [
   ['/shared/', path.join(__dirname, 'shared')],
   ['/vendor/', path.join(__dirname, 'node_modules', 'three', 'build')],
+  ['/addons/', path.join(__dirname, 'node_modules', 'three', 'examples', 'jsm')],
   ['/', path.join(__dirname, 'public')],
 ];
 
@@ -97,6 +101,9 @@ class Game {
     this.bomb = { state: 'none', x: 0, y: 0, z: 0, explodeAt: 0, site: null };
     this.lastTick = Date.now();
     this.roundWinner = null;
+    this.smokes = [];
+    this.mapId = DEFAULT_MAP;
+    loadMap(this.mapId);
   }
 
   now() { return Date.now(); }
@@ -118,14 +125,15 @@ class Game {
       id: this.nextId++, ws, name: 'Hráč', team: null, joined: false,
       alive: false, hp: 0, armor: 0, money: ECON.warmupMoney,
       x: 0, y: 0, z: 0, yaw: 0, pitch: 0, crouch: false,
-      primary: null, secondary: 'pistol', grenades: 0, current: 'knife', ammo: {},
+      primary: null, secondary: 'pistol', nades: { grenade: 0, smoke: 0, flash: 0 }, current: 'knife', ammo: {},
+      cos: cleanCosmetics(null), vote: null,
       reloadUntil: 0, nextFire: 0, ackShot: 0, hasBomb: false, use: false,
       plantProgress: 0, defuseProgress: 0, kills: 0, deaths: 0, ping: 0,
       tp: 0, history: [], lastInput: 0, respawnAt: 0, lastChat: 0, freshLoadout: true,
       killedBy: null,
     };
     this.players.set(p.id, p);
-    this.send(p, { t: 'welcome', id: p.id });
+    this.send(p, { t: 'welcome', id: p.id, map: this.mapId });
     return p;
   }
 
@@ -177,7 +185,7 @@ class Game {
   resetLoadout(p) {
     p.primary = null;
     p.secondary = 'pistol';
-    p.grenades = 0;
+    p.nades = { grenade: 0, smoke: 0, flash: 0 };
     p.armor = 0;
     p.ammo = { pistol: { mag: WEAPONS.pistol.mag, res: WEAPONS.pistol.reserve } };
     p.current = 'pistol';
@@ -216,9 +224,7 @@ class Game {
     if (p.freshLoadout) this.resetLoadout(p);
     else this.refillAmmo(p);
     p.freshLoadout = false;
-    if (!p.ammo[p.current] && p.current !== 'knife' && !(p.current === 'grenade' && p.grenades > 0)) {
-      p.current = p.primary || p.secondary;
-    }
+    if (!this.owns(p, p.current)) p.current = p.primary || p.secondary || 'knife';
     p.reloadUntil = 0;
     p.nextFire = 0;
     p.plantProgress = 0;
@@ -255,6 +261,7 @@ class Game {
     this.state = 'freeze';
     this.stateEnd = this.now() + ROUND.freezeTime * 1000;
     this.grenades = [];
+    this.smokes = [];
     this.bomb = { state: 'none', x: 0, y: 0, z: 0, explodeAt: 0, site: null };
     this.roundWinner = null;
     for (const p of this.players.values()) {
@@ -313,6 +320,7 @@ class Game {
     this.pendingStart = 0;
     this.score = { E: 0, K: 0 };
     this.grenades = [];
+    this.smokes = [];
     this.bomb = { state: 'none', x: 0, y: 0, z: 0, explodeAt: 0, site: null };
     for (const p of this.players.values()) {
       p.hasBomb = false;
@@ -339,6 +347,7 @@ class Game {
       if (p.joined) return;
       p.joined = true;
       p.name = cleanName(msg.name);
+      p.cos = cleanCosmetics(msg.cos);
       this.broadcast({ t: 'chat', sys: true, m: `${p.name} se připojil.` });
       this.setTeam(p, ['E', 'K', 'S', 'auto'].includes(msg.team) ? msg.team : 'auto');
       return;
@@ -352,6 +361,8 @@ class Game {
       case 'buy': return this.onBuy(p, msg.item);
       case 'throw': return this.onThrow(p, msg);
       case 'team': return this.setTeam(p, msg.team);
+      case 'cos': p.cos = cleanCosmetics(msg.cos); return;
+      case 'vote': return this.onVote(p, msg.map);
       case 'chat': return this.onChat(p, msg);
       case 'ping':
         if (isNum(msg.r)) p.ping = clamp(Math.round(msg.r), 0, 9999);
@@ -371,7 +382,7 @@ class Game {
     const now = this.now();
     const dt = (now - p.lastInput) / 1000;
     p.lastInput = now;
-    const maxMove = 10 * Math.min(dt, 1) + 1.2;
+    const maxMove = 11.5 * Math.min(dt, 1) + 1.2; // sprint 8,4 m/s × nůž 1,05 + rezerva
     const moved = Math.hypot(m.x - p.x, m.z - p.z);
     const nx = clamp(m.x, -WORLD.half + 1, WORLD.half - 1);
     const nz = clamp(m.z, -WORLD.half + 1, WORLD.half - 1);
@@ -401,8 +412,8 @@ class Game {
 
   owns(p, w) {
     if (w === 'knife') return true;
-    if (w === 'grenade') return p.grenades > 0;
-    return w === p.primary || w === p.secondary;
+    if (NADES.includes(w)) return p.nades[w] > 0;
+    return !!w && (w === p.primary || w === p.secondary);
   }
 
   startReload(p) {
@@ -428,10 +439,12 @@ class Game {
     const w = WEAPONS[item];
     if (!w || w.price <= 0) return;
     if (p.money < w.price) { this.notice(p, 'Nemáš dost peněz.'); return; }
-    if (item === 'grenade') {
-      if (p.grenades >= 1) { this.notice(p, 'Víc granátů neuneseš.'); return; }
+    if (NADES.includes(item)) {
+      if (p.nades[item] >= w.max) { this.notice(p, `Víc kusů (${w.name}) neuneseš.`); return; }
+      const total = NADES.reduce((a, k) => a + p.nades[k], 0);
+      if (total >= 4) { this.notice(p, 'Uneseš nejvýš 4 granáty.'); return; }
       p.money -= w.price;
-      p.grenades = 1;
+      p.nades[item]++;
       this.send(p, { t: 'bought', item });
       return;
     }
@@ -514,11 +527,22 @@ class Game {
     const o = this.eye(p);
 
     if (w.type === 'melee') {
-      p.nextFire = now + w.rate * 1000;
+      const heavy = !!m.alt;
+      p.nextFire = now + (heavy ? w.heavyRate : w.rate) * 1000;
       const d = dirs[0];
-      const wall = raycastWorld(o, d, w.range);
+      const range = heavy ? w.heavyRange : w.range;
+      const wall = raycastWorld(o, d, range);
       const hit = this.traceTargets(p, o, d, wall.t, t);
-      if (hit) this.damage(hit.p, p, w.damage * (hit.head ? w.headMult : 1), key, hit.head);
+      if (hit) {
+        let dmg = (heavy ? w.heavyDamage : w.damage) * (hit.head ? w.headMult : 1);
+        // bodnutí do zad: oběť se dívá stejným směrem, jakým útočíme
+        const vx = -Math.sin(hit.p.yaw), vz = -Math.cos(hit.p.yaw);
+        const ax = hit.p.x - p.x, az = hit.p.z - p.z;
+        const al = Math.hypot(ax, az) || 1;
+        const back = (vx * ax + vz * az) / al > 0.5;
+        if (back) dmg *= w.backstabMult;
+        this.damage(hit.p, p, dmg, key, hit.head, back);
+      }
       this.broadcast({ t: 'swing', i: p.id }, p);
       return;
     }
@@ -539,7 +563,7 @@ class Game {
         let dmg = w.damage * (hit.head ? w.headMult : 1);
         if (w.falloffStart && hit.t > w.falloffStart) {
           const f = clamp((hit.t - w.falloffStart) / (w.falloffEnd - w.falloffStart), 0, 1);
-          dmg *= 1 - 0.75 * f;
+          dmg *= 1 - (1 - w.minMul) * f;
         }
         const cur = dmgMap.get(hit.p) || { dmg: 0, head: false };
         cur.dmg += dmg;
@@ -551,7 +575,7 @@ class Game {
     this.broadcast({ t: 'shot', i: p.id, w: key, o: o.map(r2), e: ends }, p);
   }
 
-  damage(victim, attacker, amount, weapon, head) {
+  damage(victim, attacker, amount, weapon, head, backstab = false) {
     if (!victim.alive) return;
     let dmg = amount;
     if (victim.armor > 0) {
@@ -563,7 +587,7 @@ class Game {
     victim.hp -= dmg;
     const killed = victim.hp <= 0;
     if (attacker && attacker !== victim) {
-      this.send(attacker, { t: 'hit', d: dmg, h: head ? 1 : 0, k: killed ? 1 : 0 });
+      this.send(attacker, { t: 'hit', d: dmg, h: head ? 1 : 0, k: killed ? 1 : 0, bs: backstab ? 1 : 0 });
     }
     this.send(victim, { t: 'hurt', d: dmg, from: attacker ? [r2(attacker.x), r2(attacker.z)] : null });
     if (killed) this.kill(victim, attacker, weapon, head);
@@ -589,74 +613,105 @@ class Game {
 
   // ------------------------------------------------ granáty
   onThrow(p, m) {
-    if (!p.alive || !this.canFight() || p.current !== 'grenade' || p.grenades <= 0) return;
+    const kind = p.current;
+    if (!p.alive || !this.canFight() || !NADES.includes(kind) || p.nades[kind] <= 0) return;
     const d = normalize(m.dir);
     if (!d) return;
     const now = this.now();
     if (now < p.nextFire - 40) return;
-    p.grenades--;
+    let vel = null;
+    if (Array.isArray(m.vel) && m.vel.length === 3 && m.vel.every(isNum)) vel = m.vel.map((v) => clamp(v, -12, 12));
+    p.nades[kind]--;
     p.nextFire = now + 600;
-    const o = this.eye(p);
-    const wall = raycastWorld(o, d, 0.7);
-    const s = Math.max(0, Math.min(0.6, wall.t - 0.25));
-    const speed = 17;
+    const g = throwStart(this.eye(p), d, m.power === 'near' ? 'near' : 'far', vel);
     this.grenades.push({
-      id: this.nextGrenadeId++, owner: p.id, team: p.team,
-      x: o[0] + d[0] * s, y: o[1] + d[1] * s - 0.1, z: o[2] + d[2] * s,
-      vx: d[0] * speed, vy: d[1] * speed + 2.5, vz: d[2] * speed,
-      explodeAt: now + WEAPONS.grenade.fuse * 1000,
+      id: this.nextGrenadeId++, owner: p.id, team: p.team, kind, b: 0, ...g,
+      explodeAt: now + WEAPONS[kind].fuse * 1000,
     });
-    p.current = p.primary || p.secondary || 'knife';
+    if (p.nades[kind] <= 0) {
+      const next = NADES.find((k) => p.nades[k] > 0);
+      p.current = next || p.primary || p.secondary || 'knife';
+    }
     this.broadcast({ t: 'throw', i: p.id });
   }
 
   updateGrenades(dt, now) {
     const keep = [];
     for (const g of this.grenades) {
-      const sub = 3;
-      const sdt = dt / sub;
-      for (let s = 0; s < sub; s++) {
-        g.vy -= PLAYER.gravity * sdt;
-        const pos = { x: g.x, y: g.y, z: g.z };
-        const res = moveAABB(pos, 0.1, 0.2, g.vx * sdt, g.vy * sdt, g.vz * sdt);
-        g.x = pos.x; g.y = pos.y; g.z = pos.z;
-        if (res.x) g.vx = -g.vx * 0.45;
-        if (res.z) g.vz = -g.vz * 0.45;
-        if (res.y) {
-          if (res.onGround) {
-            g.vy = Math.abs(g.vy) > 2 ? -g.vy * 0.35 : 0;
-            g.vx *= 0.75; g.vz *= 0.75;
-          } else {
-            g.vy = -Math.abs(g.vy) * 0.3;
-          }
-        }
-      }
-      if (now >= g.explodeAt) this.explodeGrenade(g);
+      const sub = 4;
+      for (let s = 0; s < sub; s++) if (stepGrenade(g, dt / sub)) g.b++;
+      if (now >= g.explodeAt) this.detonate(g, now);
       else keep.push(g);
     }
     this.grenades = keep;
+    this.smokes = this.smokes.filter((s) => s.until > now);
   }
 
-  explodeGrenade(g) {
+  detonate(g, now) {
+    if (g.kind === 'smoke') {
+      this.smokes.push({ id: g.id, x: g.x, y: g.y, z: g.z, until: now + WEAPONS.smoke.duration * 1000 });
+      this.broadcast({ t: 'smoke', x: r2(g.x), y: r2(g.y), z: r2(g.z) });
+      return;
+    }
+    if (g.kind === 'flash') {
+      this.broadcast({ t: 'flash', x: r2(g.x), y: r2(g.y + 0.3), z: r2(g.z) });
+      return;
+    }
     const c = [g.x, g.y + 0.3, g.z];
     const owner = this.players.get(g.owner) || null;
     const W = WEAPONS.grenade;
     for (const q of this.players.values()) {
       if (!q.alive || !q.team) continue;
       if (q.team === g.team && q !== owner) continue; // bez zásahu spoluhráčů
-      const tc = [q.x, q.y + (q.crouch ? 0.6 : 0.9), q.z];
-      const dx = tc[0] - c[0], dy = tc[1] - c[1], dz = tc[2] - c[2];
-      const d = Math.hypot(dx, dy, dz);
-      if (d >= W.radius) continue;
-      if (d > 0.3) {
-        const dir = [dx / d, dy / d, dz / d];
-        const wall = raycastWorld(c, dir, d);
-        if (wall.hit && wall.t < d - 0.2) continue;
+      // nejbližší bod těla (nohy, střed, hlava) s volným výhledem
+      let best = Infinity;
+      for (const hy of [0.3, q.crouch ? 0.6 : 0.9, q.crouch ? 1.05 : 1.6]) {
+        const tc = [q.x, q.y + hy, q.z];
+        const dist = Math.hypot(tc[0] - c[0], tc[1] - c[1], tc[2] - c[2]);
+        if (dist < best && lineOfSight(c, tc)) best = dist;
       }
-      const dmg = W.damage * (1 - d / W.radius);
+      if (best >= W.radius) continue;
+      const dmg = W.damage * Math.pow(1 - best / W.radius, 1.3);
       if (dmg >= 1) this.damage(q, owner && owner.team ? owner : null, dmg, 'grenade', false);
     }
     this.broadcast({ t: 'boom', x: r2(c[0]), y: r2(c[1]), z: r2(c[2]), k: 'nade' });
+  }
+
+  // ------------------------------------------------ mapy a hlasování
+  voteTally() {
+    const v = {};
+    for (const id of MAP_IDS) v[id] = 0;
+    for (const p of this.players.values()) if (p.joined && p.vote && v[p.vote] !== undefined) v[p.vote]++;
+    return v;
+  }
+
+  onVote(p, id) {
+    if (!MAPS[id]) return;
+    p.vote = id;
+    const v = this.voteTally();
+    const joined = [...this.players.values()].filter((q) => q.joined).length;
+    this.broadcast({ t: 'chat', sys: true, m: `${p.name} hlasuje pro mapu ${MAPS[id].name} (${v[id]}/${joined}).` });
+    if (this.state === 'warmup' && id !== this.mapId && v[id] * 2 > joined) {
+      this.changeMap(id);
+    } else if (this.state !== 'warmup' && id !== this.mapId) {
+      this.notice(p, 'Hlas se započítá na konci zápasu.');
+    }
+  }
+
+  changeMap(id) {
+    if (!MAPS[id]) return;
+    this.mapId = id;
+    loadMap(id);
+    for (const p of this.players.values()) { p.vote = null; p.alive = false; p.hasBomb = false; p.freshLoadout = true; p.history = []; }
+    this.broadcast({ t: 'map', id });
+    this.goWarmup(`Nová mapa: ${MAPS[id].name}`);
+  }
+
+  nextMapFromVotes() {
+    const v = this.voteTally();
+    let best = null, bestN = 0;
+    for (const id of MAP_IDS) if (v[id] > bestN) { best = id; bestN = v[id]; }
+    return best;
   }
 
   // ------------------------------------------------ bomba
@@ -806,7 +861,11 @@ class Game {
         }
         break;
       case 'matchend':
-        if (now >= this.stateEnd) this.startMatch();
+        if (now >= this.stateEnd) {
+          const next = this.nextMapFromVotes();
+          if (next && next !== this.mapId) this.changeMap(next);
+          else this.startMatch();
+        }
         break;
       default:
     }
@@ -834,6 +893,7 @@ class Game {
         c: p.crouch ? 1 : 0, w: p.current, b: p.hasBomb ? 1 : 0,
         k: p.kills, d: p.deaths, pg: p.ping,
         pl: p.plantProgress > 0 ? 1 : 0, df: p.defuseProgress > 0 ? 1 : 0,
+        sk: p.team ? p.cos.skin[p.team] : 'classic', wr: p.cos.wraps[p.current] || 'factory',
       });
     }
     const b = this.bomb;
@@ -854,13 +914,16 @@ class Game {
         tl: b.state === 'planted' ? r2(Math.max(0, (b.explodeAt - now) / 1000)) : 0,
       },
       pl: players,
-      g: this.grenades.map((g) => ({ i: g.id, x: r2(g.x), y: r2(g.y), z: r2(g.z) })),
+      g: this.grenades.map((g) => ({ i: g.id, k: g.kind, b: g.b, x: r2(g.x), y: r2(g.y), z: r2(g.z) })),
+      sm: this.smokes.map((s) => ({ i: s.id, x: r2(s.x), y: r2(s.y), z: r2(s.z), tl: r2((s.until - now) / 1000) })),
+      map: this.mapId,
+      vt: this.voteTally(),
     });
     for (const p of this.players.values()) {
       if (p.ws.readyState !== 1) continue;
       const me = {
         hp: Math.max(0, p.hp), ar: p.armor, $: p.money, cur: p.current,
-        pri: p.primary, sec: p.secondary, gr: p.grenades, ammo: p.ammo,
+        pri: p.primary, sec: p.secondary, nd: p.nades, ammo: p.ammo, vote: p.vote,
         rl: p.reloadUntil ? r2(Math.max(0, (p.reloadUntil - now) / 1000)) : 0,
         ack: p.ackShot, tp: p.tp, buy: this.canBuy(p) ? 1 : 0,
         plant: r2(p.plantProgress), defuse: r2(p.defuseProgress),

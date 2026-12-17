@@ -1,6 +1,6 @@
 # 🎄 Vánoční střílečka – Skřítci vs. Krampusové
 
-Týmová multiplayerová 3D akce v prohlížeči. Hraje se v zasněžené vesnici se světýlky, stromečky a sněhuláky.
+Týmová multiplayerová 3D akce v prohlížeči. Hraje se na třech zimních mapách: ve vesnici, v Santově dílně a u zamrzlého jezera. Funguje na počítači i na telefonu a tabletu.
 Krampusové se snaží položit **uhelnou bombu** pod vánoční strom A nebo B a skřítci ji brání.
 
 ## Spuštění (stačí jeden počítač jako server)
@@ -41,39 +41,79 @@ Pak otevři v prohlížeči **http://localhost:3000**.
 - Peníze: start 800 $, výhra 3 250–3 500 $, prohra 1 400 $ (+500 za každou další prohru v řadě, max. 3 400 $), odměna za zabití podle zbraně.
 - Kdo kolo přežije, nechá si zbraně. Kdo padne, začíná znovu s pistolí.
 
+## Mapy
+Hráči si mapu vybírají hlasováním (klávesa **N** nebo *Menu → Mapa*). Během rozcvičky se mapa změní hned, jak pro ni hlasuje většina. Během zápasu se vítězná mapa načte po jeho konci.
+
+| Mapa | Velikost | Popis |
+|---|---|---|
+| Zasněžená vesnice | 128 × 128 m | radnice, vánoční trh, kostel a kluziště; vyvážená pro všechny zbraně |
+| Santova dílna | 116 × 116 m | výrobní hala s pásy a ochozem, sklady a kontejnery; boj na krátkou vzdálenost |
+| Zamrzlé jezero | 124 × 124 m | kluzký led, rybářské boudy, chata a lodenice pod polární září; ráj odstřelovačů |
+
+Na ledu to klouže: rozjezd i brzdění trvají déle.
+
 ## Zbraně
 | Zbraň | Cena | Popis |
 |---|---|---|
-| Cukrová hůlka | zdarma | nůž na blízko, odměna 1 500 $ |
+| Cukrová hůlka | zdarma | levé tlačítko = rychlý úder, pravé = silný úder; do zad ×2,5 |
 | Rolničková pistole | zdarma | základní pistole |
 | Sobí magnum | 700 $ | silná pistole, zásah do hlavy zabíjí |
 | Skřítkův samopal | 1 250 $ | rychlý automat, odměna 600 $ |
 | Perníková brokovnice | 1 100 $ | 9 broků, smrtící na blízko |
 | Ledová puška | 2 700 $ | přesný automat |
-| Polární odstřelovačka | 4 750 $ | pravé tlačítko = zaměřovač |
-| Ozdobný granát | 300 $ | výbušná vánoční koule |
+| Polární odstřelovačka | 4 750 $ | pravé tlačítko = zaměřovač (po výstřelu se sám vrátí) |
+| Ozdobný granát | 300 $ | výbuch s dosahem 8 m, zdi chrání |
+| Sněhová clona | 300 $ | kouřová stěna na 16 s, přes kterou není vidět |
+| Prskavka | 200 $ | oslepí každého, kdo se na ni dívá (max. 2) |
 | Svetr se sobem (vesta) | 650 $ | pohltí polovinu poškození |
 
-## Ovládání
+Zbraně mají zpětný ráz (dávka stoupá nahoru a pak se vlní do stran) a na dálku slábnou.
+
+**Granáty:** drž levé tlačítko a uvidíš, kam granát doletí. Puštěním hodíš daleko, pravým tlačítkem krátce pod sebe. Granáty se odrážejí od zdí a na ledu kloužou. Hod přebírá tvoji rychlost, takže se dá hodit i za běhu nebo z výskoku.
+
+## Šatna: skiny a wrapy
+V šatně (klávesa **L** nebo tlačítko v menu) si vybereš vzhled. Ostatní hráči ho uvidí. Na hratelnost nemá vliv.
+- **Skřítci:** Klasický skřítek, Perníček, Mrazík, Sobík, Malý Santa
+- **Krampusové:** Klasický, Uhelný, Ledový, Zlatý, Žhavý
+- **Wrapy zbraní:** Tovární, Cukrová hůlka, Zlatá ozdoba, Perník s polevou, Ledový krystal, Polární záře, Dárkový papír, Uhel a žár, Svetr se soby, Sněhová kamufláž, Hvězdná noc
+
+## Ovládání (počítač)
+Všechny klávesy jdou změnit v *Esc → Klávesy*. **H** ve hře ukáže nebo skryje nápovědu kláves.
+
 | Klávesa | Akce |
 |---|---|
 | WASD | pohyb |
 | Mezerník | skok |
-| Ctrl / C | podřep (přesnější střelba) |
-| Shift | tichá chůze |
-| Levé tlačítko | střelba / hod granátem |
-| Pravé tlačítko | zaměřovač odstřelovačky |
+| Ctrl / C | podřep (přesnější střelba). Jde přepnout na zapínání stiskem. |
+| Shift (držet) | sprint: rychlejší běh dopředu (8,4 m/s místo 6). Spotřebovává výdrž (asi 4,5 s) a během sprintu nejde střílet. |
+| X (držet) | tichá chůze (nejsou slyšet kroky) |
+| Levé tlačítko | střelba / rychlý úder / dlouhý hod granátem |
+| Pravé tlačítko | zaměřovač / silný úder / krátký hod |
 | R | přebít |
-| 1 / 2 / 3 / 4, Q, kolečko | výběr zbraně |
-| B | obchod |
+| 1 / 2 / 3, Q, kolečko | výběr zbraně |
+| 4 nebo G | granáty (opakovaným stiskem další druh) |
+| B | obchod (čísla 1–9 nakoupí) |
 | E (držet) | položit / zneškodnit bombu |
 | Tab | tabulka skóre |
 | Y | chat |
 | M | změna týmu |
-| Esc | pauza (citlivost myši, hlasitost) |
+| N | hlasování o mapě |
+| L | šatna |
+| Esc | menu a nastavení: citlivost, FOV, grafika, hlasitost, klávesy |
+
+## Telefon a tablet
+Hra se sama přepne na dotykové ovládání (vynutit jde adresou `?touch=1`). Hraje se na šířku.
+- Levý palec: pohyb (joystick se objeví tam, kam položíš prst; malé vychýlení = tichá chůze, úplně dopředu = sprint)
+- Tah pravou polovinou obrazovky: rozhlížení
+- 🔥 střelba (při držení jde i mířit), ⤒ skok, ⤓ podřep, ↻ přebít, 🔀 další zbraň, 💣 granáty
+- 🎯 zaměřit / silný úder / přepnout krátký a daleký hod, ✋ bomba, 🛒 obchod, 📋 skóre, 💬 chat, ☰ menu
+
+Na slabších telefonech nastav v menu kvalitu grafiky na *Nízká* (na dotykových zařízeních je výchozí).
 
 ## Technické poznámky
-- Server (`server.js`) rozhoduje o zásazích, penězích, kolech i bombě. Zásahy počítá s kompenzací zpoždění, takže střelba sedí i s pingem.
-- Grafika běží na Three.js, zvuky (včetně melodie *Jingle Bells* na začátku kola) se generují za běhu. Žádné externí soubory se nestahují.
-- Max. 20 hráčů na server. Hra je pro počítač s myší a klávesnicí, na mobilu ovládání nefunguje.
-- Testy: `npm test` (simuluje hráče: připojení, nákup, zásah do hlavy, kola, granát, bombu).
+- Server (`server.js`) rozhoduje o zásazích, penězích, kolech, granátech i bombě. Zásahy počítá s kompenzací zpoždění, takže střelba sedí i s pingem.
+- Fyzika (pohyb, schody, granáty) je ve sdíleném kódu v `shared/`, takže náhled hodu v prohlížeči přesně odpovídá tomu, co spočítá server.
+- Grafika běží na Three.js: PBR materiály, měkké stíny, tone mapping a na vysoké kvalitě i záře (bloom). Zvuky se generují za běhu, žádné externí soubory se nestahují.
+- Mapy jsou v `shared/maps/`. Novou mapu přidáš souborem a zápisem v `shared/map.js`.
+- Max. 20 hráčů na server.
+- Testy: `npm test` (průchodnost map, připojení, nákup, zásah do hlavy, kola, granáty, kouř, prskavka, hlasování o mapě, bomba).

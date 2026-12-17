@@ -56,7 +56,7 @@ try {
   b.send({ t: 'join', name: 'Kramp', team: 'K' });
   check(await waitFor(() => a.snap && a.snap.st === 'live', 20000, 'live'), 'kolo běží');
   const place = async (c, x, z) => {
-    for (let step = 0; step < 300; step++) {
+    for (let step = 0; step < 500; step++) {
       const s = c.self();
       const dx = x - s.x, dz = z - s.z; const d = Math.hypot(dx, dz);
       if (d < 0.05) break;
@@ -67,16 +67,16 @@ try {
   };
   const route = async (c, pts) => { for (const [x, z] of pts) await place(c, x, z); };
   const tpB = b.me.tp;
-  await route(b, [[-10, 32], [-22, 32], [-22, -4], [-19, -6], [-19, -14], [-26, -18]]);
+  await route(b, [[-12, 47], [-24, 28], [-24, 6], [-28, 0], [-27.4, -20], [-34, -24]]);
   check(b.me.tp === tpB, 'cesta Krampuse bez nárazu do zdi');
-  check(Math.hypot(b.self().x + 26, b.self().z + 18) < 0.3, 'Krampus u stromu A');
+  check(Math.hypot(b.self().x + 34, b.self().z + 24) < 0.3, 'Krampus u stromu A');
   const hold = setInterval(() => { const s = b.self(); b.send({ t: 'in', x: s.x, y: s.y, z: s.z, yw: 0, pt: 0, c: 0, u: 1 }); }, 33);
   check(await waitFor(() => a.has('planted'), 5000, 'plant'), 'bomba položena');
   clearInterval(hold);
   check(a.has('planted', (m) => m.site === 'A'), 'na stanovišti A');
   check(a.snap.bomb.s === 'planted' && a.snap.bomb.tl > 30, `odpočet běží (${a.snap.bomb.tl} s)`);
   const tpA = a.me.tp;
-  await route(a, [[0, -34], [-10, -24], [-24, -16], [-25, -17]]);
+  await route(a, [[-10, -48], [-10, -34], [-30, -24], [-33, -23.5]]);
   check(a.me.tp === tpA, 'cesta skřítka bez nárazu do zdi');
   const holdA = setInterval(() => { const s = a.self(); a.send({ t: 'in', x: s.x, y: s.y, z: s.z, yw: 0, pt: 0, c: 0, u: 1 }); }, 33);
   check(await waitFor(() => a.me.defuse > 0, 2000), 'zneškodňování začalo');

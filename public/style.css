@@ -37,10 +37,12 @@ button.ghost { background: rgba(255,255,255,.08); border: 1px solid rgba(255,255
 #crosshair i { position: absolute; background: #9dff9d; box-shadow: 0 0 2px #000; }
 #crosshair .c-t, #crosshair .c-b { width: 2px; height: 7px; left: -1px; }
 #crosshair .c-l, #crosshair .c-r { height: 2px; width: 7px; top: -1px; }
-#crosshair .c-t { top: -11px; }
-#crosshair .c-b { top: 4px; }
-#crosshair .c-l { left: -11px; }
-#crosshair .c-r { left: 4px; }
+#crosshair { --gap: 4px; }
+#crosshair .c-t { top: calc(-7px - var(--gap)); }
+#crosshair .c-b { top: var(--gap); }
+#crosshair .c-l { left: calc(-7px - var(--gap)); }
+#crosshair .c-r { left: var(--gap); }
+#crosshair .c-dot { width: 2px; height: 2px; left: -1px; top: -1px; }
 #hitmarker { position: absolute; left: 50%; top: 50%; width: 26px; height: 26px; margin: -13px 0 0 -13px; opacity: 0; background:
   linear-gradient(45deg, transparent 45%, #fff 45%, #fff 55%, transparent 55%), linear-gradient(-45deg, transparent 45%, #fff 45%, #fff 55%, transparent 55%);
   -webkit-mask: radial-gradient(circle, transparent 5px, #000 6px); mask: radial-gradient(circle, transparent 5px, #000 6px); transition: opacity .15s; }
@@ -138,3 +140,99 @@ button.ghost { background: rgba(255,255,255,.08); border: 1px solid rgba(255,255
 #sb-spec { width: 100%; font-size: 13px; color: #9fb0d6; }
 
 #click-to-play { position: fixed; left: 50%; top: 58%; transform: translateX(-50%); background: rgba(0,0,0,.6); padding: 8px 16px; border-radius: 8px; z-index: 6; pointer-events: none; }
+
+/* ---------- v2: nové prvky ---------- */
+kbd { display: inline-block; min-width: 1.6em; padding: 1px 6px; margin: 0 1px; border-radius: 5px; background: rgba(255,255,255,.16); border: 1px solid rgba(255,255,255,.35); border-bottom-width: 3px; font: 700 12px/1.4 "Segoe UI", system-ui, sans-serif; color: #fff; text-align: center; text-shadow: none; vertical-align: middle; }
+.panel { max-height: 94vh; overflow-y: auto; }
+.panel.wide { width: min(760px, 94vw); }
+.row2, .row4 { display: grid; gap: 8px; }
+.row2 { grid-template-columns: 1fr 1fr; }
+.row4 { grid-template-columns: repeat(4, 1fr); }
+.row2 button, .row4 button { margin: 0; }
+.row4 button { padding: 10px 6px; font-size: 14px; }
+.panel > .row2, .panel > .row4 { margin: 8px 0; }
+#menu-map { color: #ffd36b; }
+#map-name { font-size: 11px; color: #9fb4e0; }
+#loading { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); background: rgba(0,0,0,.7); padding: 12px 22px; border-radius: 10px; z-index: 30; font-size: 18px; }
+
+/* záložky */
+.tabs { display: flex; gap: 6px; margin: 14px 0 10px; border-bottom: 1px solid rgba(255,255,255,.15); }
+.tab { width: auto; flex: 1; margin: 0; border-radius: 10px 10px 0 0; background: rgba(255,255,255,.06); font-weight: 500; }
+.tab.active { background: #c8102e; font-weight: 700; }
+.tab-body { text-align: left; }
+.slider select { flex: 1; padding: 6px; border-radius: 8px; background: #0a1430; color: #fff; border: 1px solid #2c4a86; font: inherit; }
+.slider > span { min-width: 54px; text-align: right; color: #ffd36b; font-variant-numeric: tabular-nums; }
+.check { display: flex; align-items: center; gap: 10px; cursor: pointer; margin: 10px 0; }
+.check input { width: 18px; height: 18px; accent-color: #c8102e; }
+
+/* přenastavení kláves */
+#bind-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 4px 16px; margin: 8px 0; }
+.bind-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 14px; color: #cfe0ff; }
+.bind-btn { width: 120px; flex: none; margin: 2px 0; padding: 6px 8px; font-size: 13px; background: rgba(255,255,255,.1); border: 1px solid rgba(255,255,255,.25); border-bottom-width: 3px; }
+.bind-btn.waiting { background: #ffd36b; color: #222; animation: pulse 1s infinite; }
+
+/* nápověda kláves a kontextové výzvy */
+#keyhelp { position: absolute; right: 14px; top: 132px; display: grid; grid-template-columns: auto auto; gap: 1px 14px; font-size: 11px; line-height: 1.75; background: rgba(5,12,30,.5); padding: 6px 10px; border-radius: 10px; color: #dfe8ff; }
+#keyhelp b { grid-column: 1 / -1; color: #ffd36b; }
+#keyhelp kbd { font-size: 10px; padding: 0 4px; }
+#keyhelp div span { display: inline-block; min-width: 62px; }
+@media (max-height: 560px) { #keyhelp { top: 118px; line-height: 1.5; } }
+@media (max-height: 470px) { #keyhelp { display: none; } }
+.controls { line-height: 1.9; columns: 2; column-gap: 20px; font-size: 13px; }
+.controls b { display: none; }
+.controls div span { display: inline-block; min-width: 92px; }
+#prompts { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; margin-bottom: 8px; }
+.prompt { font-size: 13px; background: rgba(0,0,0,.45); padding: 3px 9px; border-radius: 7px; color: #eef3ff; }
+#bomb-hint kbd { font-size: 14px; }
+#fps { position: absolute; right: 14px; bottom: 4px; font-size: 11px; color: #9dff9d; }
+
+/* čísla poškození a oslnění */
+#dmg-numbers { position: absolute; left: 50%; top: 50%; }
+.dmg-num { position: absolute; top: -40px; font-weight: 800; font-size: 18px; color: #fff; animation: dmgUp .8s ease-out forwards; }
+.dmg-num.head { color: #ff5a4d; font-size: 22px; }
+@keyframes dmgUp { from { transform: translate(12px, 0); opacity: 1; } to { transform: translate(24px, -46px); opacity: 0; } }
+#flashbang { position: absolute; inset: 0; background: #fffdf4; opacity: 0; pointer-events: none; }
+
+/* hlasování o mapě */
+#map-list { display: grid; gap: 10px; margin: 12px 0; }
+.map-item { display: flex; flex-direction: column; align-items: flex-start; text-align: left; gap: 3px; margin: 0; background: rgba(255,255,255,.07); border: 2px solid rgba(255,255,255,.12); }
+.map-item .nm { font-size: 18px; }
+.map-item .nm small { color: #8dff8d; font-weight: 500; }
+.map-item .info { font-size: 13px; font-weight: 400; color: #b8c6e6; }
+.map-item.current { border-color: rgba(141,255,141,.5); }
+.map-item.voted { border-color: #ffd36b; background: rgba(255,211,107,.12); }
+
+/* šatna */
+.locker-body { display: flex; gap: 16px; align-items: stretch; text-align: left; }
+#locker-canvas { width: 300px; height: 300px; flex: none; border-radius: 14px; background: radial-gradient(circle at 50% 35%, #2a4a8a, #0a1430 75%); touch-action: none; cursor: grab; }
+#locker-options { flex: 1; min-width: 0; }
+.seg { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+.seg-btn { width: auto; flex: 1 1 auto; margin: 0; padding: 8px 10px; font-size: 13px; background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.18); }
+.seg-btn.active { background: #ffd36b; color: #222; }
+.seg-btn.e.active { background: #1f9d55; color: #fff; }
+.seg-btn.k.active { background: #c0392b; color: #fff; }
+.opt-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 8px; }
+.opt { display: flex; flex-direction: column; align-items: center; gap: 6px; margin: 0; padding: 8px; font-size: 13px; font-weight: 500; background: rgba(255,255,255,.06); border: 2px solid rgba(255,255,255,.12); }
+.opt.active { border-color: #ffd36b; background: rgba(255,211,107,.15); }
+.opt .sw { width: 100%; height: 38px; border-radius: 8px; background-size: cover; background-position: center; border: 1px solid rgba(0,0,0,.4); }
+.small-btn { font-size: 13px; padding: 8px; margin-top: 10px; }
+
+@media (max-width: 720px), (max-height: 520px) {
+  .panel { padding: 14px 16px; }
+  .panel h1 { font-size: 26px; }
+  .row4 { grid-template-columns: repeat(2, 1fr); }
+  .locker-body { flex-direction: row; }
+  #locker-canvas { width: 40vmin; height: 40vmin; }
+  .controls { display: none; }
+  #bind-list { grid-template-columns: 1fr; }
+}
+body.touch #keyhelp, body.touch #fps { display: none; }
+body.touch #prompts { display: none; }
+body.touch .controls { display: none; }
+body.touch #tab-keys .bind-row, body.touch [data-tab="tab-keys"] { display: none; }
+
+/* výdrž pro sprint */
+#stamina { position: absolute; left: 50%; top: calc(50% + 40px); width: 90px; height: 5px; margin-left: -45px; border-radius: 3px; background: rgba(0,0,0,.45); overflow: hidden; opacity: 0; transition: opacity .4s; }
+#stamina.show { opacity: 1; }
+#stamina-fill { height: 100%; width: 100%; background: linear-gradient(90deg, #8dff8d, #e8ffb0); }
+#stamina.low #stamina-fill { background: #ff6a5a; }

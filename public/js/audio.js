@@ -211,3 +211,44 @@ export function fanfare(win) {
   const seq = win ? [784, 988, 1175, 1568] : [784, 698, 622, 523];
   seq.forEach((f, i) => tone(d, t + i * 0.12, 0.35, f, 'triangle', 0.3));
 }
+
+export function flashBang(pos) {
+  if (!ctx) return;
+  const t = ctx.currentTime;
+  const d = out(pos, 1.3);
+  noise(d, t, 0.25, 5000, 0.7, 'highpass', 1);
+  tone(d, t, 0.6, 3200, 'sine', 0.2, 1800);
+}
+
+// pískání v uších po oslnění
+export function earRing(sec) {
+  if (!ctx || sec <= 0.2) return;
+  const t = ctx.currentTime;
+  tone(out(null, 0.12), t, sec, 3800, 'sine', 0.25);
+}
+
+export function smokePop(pos) {
+  if (!ctx) return;
+  const t = ctx.currentTime;
+  noise(out(pos, 0.9), t, 2.2, 1400, 0.4, 'bandpass', 0.6, 0.15);
+}
+
+export function sizzle(pos) {
+  if (!ctx) return;
+  noise(out(pos, 0.25), ctx.currentTime, 0.4, 6000, 1, 'highpass', 0.4, 0.05);
+}
+
+export function stab() {
+  if (!ctx) return;
+  const t = ctx.currentTime;
+  const d = out(null, 0.6);
+  noise(d, t, 0.12, 700, 1, 'lowpass', 0.9);
+  tone(d, t, 0.4, 1175, 'sine', 0.25);
+}
+
+export function uiClick() {
+  if (!ctx) return;
+  tone(out(null, 0.25), ctx.currentTime, 0.05, 1800, 'sine', 0.2);
+}
+
+export function getContext() { return ctx; }
