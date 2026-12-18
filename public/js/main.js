@@ -15,6 +15,7 @@ import { settings, saveSetting, resetBinds, actionsFor, keyName, kbd } from './s
 import * as hud from './hud.js';
 import * as sfx from './audio.js';
 import { createAirstrikeFx } from './airstrike.js';
+import { createMushroomFx } from './mushroom.js';
 
 const $ = (id) => document.getElementById(id);
 const INTERP_DELAY = 100; // ms
@@ -75,6 +76,7 @@ function setMap(id) {
   rebuildWorld();
   clearSmokes();
   airFx.clear();
+  mushFx.clear();
 }
 
 window.addEventListener('resize', () => {
@@ -174,6 +176,7 @@ scene.add(bombLight);
 // ---------------------------------------------------------------- efekty
 const effects = [];
 const airFx = createAirstrikeFx(scene);
+const mushFx = createMushroomFx(scene, { low: settings.quality === 'low' }); // výbuch uhelné bomby
 const tracerMat = new THREE.LineBasicMaterial({ color: 0xfff2c0, transparent: true, opacity: 0.9 });
 function addTracer(from, to) {
   const geo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(...from), new THREE.Vector3(to[0], to[1], to[2])]);
@@ -461,6 +464,7 @@ function onMessage(m) {
     case 'boom':
       addExplosion([m.x, m.y, m.z], m.k === 'bomb');
       if (m.k === 'air') addExplosion([m.x, m.y + 0.6, m.z], false);
+      if (m.k === 'bomb') { mushFx.start([m.x, m.y - 0.5, m.z], camera); sfx.nukeRumble([m.x, m.y, m.z]); }
       sfx.boom([m.x, m.y, m.z], m.k === 'bomb');
       if (Math.hypot(m.x - camera.position.x, m.z - camera.position.z) < (m.k === 'bomb' ? 30 : 14)) S.punch += 0.05;
       break;
@@ -1780,6 +1784,13 @@ function frame() {
     updateRemotes(dt);
     updateSmokes(S.last ? S.last.sm : null, dt);
     updateCamera();
+    // otřes kamery po výbuchu uhelné bomby (rázová vlna)
+    const shake = mushFx.update(dt, camera);
+    if (shake > 0.002) {
+      camera.rotation.x += (Math.random() - 0.5) * 0.06 * shake;
+      camera.rotation.y += (Math.random() - 0.5) * 0.06 * shake;
+      camera.position.y += (Math.random() - 0.5) * 0.12 * shake;
+    }
     updateViewModel(dt, time);
     updateTrajectory();
     updateEffects(dt);

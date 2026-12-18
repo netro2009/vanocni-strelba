@@ -39,7 +39,7 @@ Pak otevři v prohlížeči **http://localhost:3000**.
 ## Pravidla
 - Zápas vyhraje tým, který první získá **8 kol**.
 - Kolo začíná **6 s nákupního času** (nehýbeš se, stiskni **B**). Nakupovat můžeš ještě 25 s po startu, pokud stojíš u svého spawnu.
-- **Krampusové** vyhrají kolo, když vyřadí všechny skřítky nebo když uhelná bomba vybuchne (40 s po položení).
+- **Krampusové** vyhrají kolo, když vyřadí všechny skřítky nebo když uhelná bomba vybuchne (40 s po položení). Výbuch bomby vypadá jako atomový hřib: oslnivý záblesk, rázová vlna po zemi, ohnivá koule stoupá do výšky přes 30 m a mění se v uhelně černý klobouk na sloupu kouře, kamera se otřese a krajinou se valí dunění.
 - **Skřítci** vyhrají kolo, když vyřadí všechny Krampusy (dokud bomba neleží), zneškodní bombu (6 s držet **E**) nebo vyprší čas.
 - Dokud nejsou obsazené oba týmy, běží **rozcvička**: hráči se oživují po 3 s a mají 16 000 $.
 - Peníze: start 800 $, výhra kola 2 400 $ (2 600 $ za výbuch nebo zneškodnění bomby), prohra 1 400 $ (+500 za každou další prohru v řadě, max. 2 400 $), odměna za zabití podle zbraně.

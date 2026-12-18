@@ -710,6 +710,19 @@ export function boom(pos, big = false) {
   }
 }
 
+// výbuch uhelné bomby: dlouhé hluboké dunění, které se valí krajinou a pomalu doznívá
+export function nukeRumble(pos) {
+  if (!ready()) return;
+  const v = voice(pos, 1.5, { rolloff: 0.006, wetS: 0.25, wetL: 0.75, dur: 9.5 });
+  if (!v) return;
+  const t = v.t;
+  osc(v, t + 0.02, { f0: 44, f1: 20, att: 0.25, dec: 6.5, peak: 1.0, drive: 3, sweep: 6 });
+  osc(v, t + 0.05, { f0: 70, f1: 32, att: 0.1, dec: 3.5, peak: 0.5, sweep: 3 });
+  nz(v, t + 0.05, { buf: 'brown', type: 'lowpass', f: 700, f2: 80, q: 0.6, att: 0.6, dec: 7.5, peak: 1.0, sweep: 7 });
+  nz(v, t + 0.4, { buf: 'brown', type: 'bandpass', f: 220, q: 0.8, att: 1.2, dec: 5.5, peak: 0.5 });
+  nz(v, t + 0.3, { buf: 'crackle', type: 'bandpass', f: 900, q: 0.5, att: 0.8, dec: 4.5, peak: 0.3, rate: 0.6 });
+}
+
 export function beep(pos = null) {
   if (!ready()) return;
   const v = voice(pos, 1.1, { rolloff: 0.08, wetS: 0.12, dur: 0.3 });
