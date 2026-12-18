@@ -78,6 +78,7 @@
         <button class="team-btn k" data-team="K"><b>Krampusové</b><span>Pokládají uhelnou bombu</span></button>
       </div>
       <button class="ghost" data-team="auto">Automaticky (vyrovnat týmy)</button>
+      <p class="sub small npc-hint">🤖 Hraješ sám nebo je vás lichý počet? Týmy dorovnají NPC boti – počet a obtížnost nastavíš ve hře v menu (Esc) → <b>NPC boti</b>.</p>
       <div class="row2">
         <button class="ghost" id="menu-locker">👕 Šatna – skiny a wrapy</button>
         <button class="ghost" id="menu-settings">⚙ Nastavení a klávesy</button>
@@ -101,6 +102,7 @@
         <button id="locker-btn" class="ghost">👕 Šatna</button>
         <button id="full-btn" class="ghost">⛶ Celá obrazovka</button>
       </div>
+      <button id="npc-btn" class="ghost">🤖 NPC boti – počet, dorovnávání týmů a obtížnost</button>
       <button id="layout-btn" class="ghost touch-only">📱 Upravit rozložení tlačítek</button>
       <div class="tabs">
         <button class="tab active" data-tab="tab-game">Hra a grafika</button>
@@ -148,6 +150,23 @@
       <h2>🗺 Hlasování o mapě</h2>
       <p class="sub small" id="map-status"></p>
       <div id="map-list"></div>
+      <button class="ghost close-btn">Zavřít</button>
+    </div>
+  </div>
+
+  <!-- ===================== NPC boti ===================== -->
+  <div id="npc-menu" class="overlay hidden">
+    <div class="panel wide">
+      <h2>🤖 NPC boti</h2>
+      <p class="sub small">Boti hrají podle stejných pravidel jako hráči: nakupují zbraně, pokládají a zneškodňují bombu a umí i nálet. Nastavení platí pro celý server – změnit ho může kdokoli ze hry.</p>
+      <div class="npc-row">
+        <span>Počet NPC <small>(rozdělí se do menšího týmu)</small></span>
+        <div class="stepper"><button class="ghost" data-npc-step="-1" aria-label="Méně NPC">−</button><b id="npc-n">0</b><button class="ghost" data-npc-step="1" aria-label="Více NPC">+</button></div>
+      </div>
+      <label class="check"><input id="npc-fill" type="checkbox"> Dorovnávat týmy – když je v jednom týmu víc lidí, NPC doplní ten druhý</label>
+      <h3 class="npc-h">Obtížnost</h3>
+      <div id="npc-diff" class="npc-diff"></div>
+      <p class="sub small" id="npc-status"></p>
       <button class="ghost close-btn">Zavřít</button>
     </div>
   </div>

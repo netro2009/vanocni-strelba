@@ -1,5 +1,5 @@
 // Ovládání HTML rozhraní nad hrou.
-import { WEAPONS, EQUIPMENT, SHOP, TEAMS, NADES } from '/shared/constants.js';
+import { WEAPONS, EQUIPMENT, SHOP, TEAMS, NADES, BOT_DIFFS, BOT_DIFF_IDS } from '/shared/constants.js';
 import { BOXES, SITES, WORLD, MAPS, MAP_IDS } from '/shared/map.js';
 import { ACTIONS, settings, keyName, bindName } from './settings.js';
 
@@ -10,6 +10,7 @@ const el = {};
   'score-e', 'score-k', 'alive-e', 'alive-k', 'timer', 'round-info', 'map-name', 'killfeed', 'center-msg', 'notice',
   'progress', 'progress-label', 'progress-fill', 'bomb-hint', 'spectate', 'hitmarker', 'scope', 'flashbang',
   'damage-flash', 'dmg-dirs', 'dmg-numbers', 'chat-log', 'chat-input', 'buy-menu', 'buy-items', 'buy-money',
+  'npc-n', 'npc-fill', 'npc-diff', 'npc-status',
   'scoreboard', 'sb-e', 'sb-k', 'sb-score-e', 'sb-score-k', 'sb-spec', 'radar', 'crosshair', 'prompts',
   'keyhelp', 'fps', 'map-list', 'bind-list', 'map-status', 'map-change',
 ].forEach((id) => { el[id] = $(id); });
@@ -237,7 +238,7 @@ export function renderBuy(me, touch) {
 // ---------------------------------------------------------------- hlasování o mapě
 export function renderMapVote(snap, myVote) {
   const v = snap ? snap.vt || {} : {};
-  const players = snap ? snap.pl.length : 0;
+  const players = snap ? snap.pl.filter((p) => !p.bt).length : 0; // hlasují jen lidé
   const need = Math.floor(players / 2) + 1;
   const mc = snap ? snap.mc : null;
   const warm = snap && snap.st === 'warmup';
@@ -260,6 +261,22 @@ export function renderMapVote(snap, myVote) {
       ${cur ? '' : `<span class="votebar"><i style="width:${pct}%"></i></span>`}
       <span class="info">Velikost ${m.half * 2} × ${m.half * 2} m${cur ? '' : ` · hlasy: <b>${n}/${need}</b>${myVote === id ? ' · ✔ tvůj hlas (klepni znovu pro zrušení)' : ''}`}</span></button>`;
   }).join('');
+}
+
+// ---------------------------------------------------------------- NPC boti
+export function renderNpcMenu(snap) {
+  const bc = (snap && snap.bc) || { n: 0, f: 1, d: 'normal' };
+  el['npc-n'].textContent = bc.n;
+  el['npc-fill'].checked = !!bc.f;
+  el['npc-diff'].innerHTML = BOT_DIFF_IDS.map((id) =>
+    `<button class="${bc.d === id ? 'on' : ''}" data-npc-diff="${id}"><span class="nm">${esc(BOT_DIFFS[id].name)}${bc.d === id ? ' ✔' : ''}</span><span class="info">${esc(BOT_DIFFS[id].desc)}</span></button>`).join('');
+  const pl = snap ? snap.pl : [];
+  const bots = pl.filter((p) => p.bt);
+  const be = bots.filter((p) => p.tm === 'E').length, bk = bots.filter((p) => p.tm === 'K').length;
+  const he = pl.filter((p) => !p.bt && p.tm === 'E').length, hk = pl.filter((p) => !p.bt && p.tm === 'K').length;
+  const hr = (n) => `${n} ${n === 1 ? 'hráč' : n >= 2 && n <= 4 ? 'hráči' : 'hráčů'}`;
+  el['npc-status'].innerHTML = `Teď ve hře: <b>Skřítci</b> ${hr(he)} + ${be} NPC · <b>Krampusové</b> ${hr(hk)} + ${bk} NPC.` +
+    (bots.length && snap && snap.st !== 'warmup' ? ' Nově přidaní boti nastoupí od dalšího kola.' : '');
 }
 
 // banner o naplánované změně mapy (ve hře)
@@ -308,7 +325,7 @@ export function renderScoreboard(players, myId, score) {
   for (const team of ['E', 'K']) {
     const rows = players.filter((p) => p.tm === team).sort((a, b) => b.k - a.k || a.d - b.d);
     el['sb-' + team.toLowerCase()].innerHTML = rows.map((p) =>
-      `<tr class="${p.i === myId ? 'me' : ''} ${p.a ? '' : 'dead'}"><td>${p.b ? '💣 ' : ''}${esc(p.n)}${p.a ? '' : ' ☠'}</td><td>${p.k}</td><td>${p.d}</td><td>${p.pg}</td></tr>`).join('') ||
+      `<tr class="${p.i === myId ? 'me' : ''} ${p.a ? '' : 'dead'}"><td>${p.b ? '💣 ' : ''}${esc(p.n)}${p.a ? '' : ' ☠'}</td><td>${p.k}</td><td>${p.d}</td><td>${p.bt ? '<span class="sb-bot">BOT</span>' : p.pg}</td></tr>`).join('') ||
       '<tr><td colspan="4">nikdo</td></tr>';
   }
   const spec = players.filter((p) => !p.tm).map((p) => esc(p.n));

@@ -12,6 +12,7 @@ import {
   raycastWorld, rayAABB, raySphere, isFree, lineOfSight, throwStart, stepGrenade,
 } from './shared/physics.js';
 import { cleanCosmetics } from './shared/cosmetics.js';
+import { BotBrain, BOT_DIFFS, BOT_DIFF_IDS, BOT_MAX, botName, botCosmetics } from './lib/bots.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT) || 3000;
@@ -70,6 +71,14 @@ const r2 = (v) => Math.round(v * 100) / 100;
 const r3 = (v) => Math.round(v * 1000) / 1000;
 const MAP_CHANGE_DELAY = 5; // s – odpočet změny mapy v rozcvičce
 const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
+// NPC: výchozí nastavení lze změnit proměnnými prostředí (BOTS = počet, BOTS_FILL=0 vypne doplňování, BOT_DIFF)
+const envBots = Math.round(Number(process.env.BOTS));
+const BOT_DEFAULTS = {
+  n: Number.isFinite(envBots) ? Math.max(0, Math.min(BOT_MAX, envBots)) : 0,
+  fill: process.env.BOTS_FILL !== '0',
+  diff: BOT_DIFF_IDS.includes(process.env.BOT_DIFF) ? process.env.BOT_DIFF : 'normal',
+};
+const BOT_WS = { readyState: 3, send() {} }; // boti nemají spojení – zprávy pro ně se zahodí
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const dist2D = (ax, az, bx, bz) => Math.hypot(ax - bx, az - bz);
 
@@ -108,6 +117,9 @@ class Game {
     this.mapChange = null; // { id, at } – schválená změna mapy
     this.mapId = DEFAULT_MAP;
     loadMap(this.mapId);
+    this.botCfg = { ...BOT_DEFAULTS };
+    this.bots = new BotBrain(this);
+    this.botsAt = 0;
   }
 
   now() { return Date.now(); }
@@ -144,8 +156,105 @@ class Game {
   removePlayer(p) {
     if (p.hasBomb) this.dropBomb(p);
     this.players.delete(p.id);
+    if (p.bot) return;
     if (p.joined) this.broadcast({ t: 'chat', sys: true, m: `${p.name} odešel ze hry.` });
     if (p.joined) this.checkVotes();
+  }
+
+  // ------------------------------------------------ NPC boti
+  addBot(team) {
+    const taken = new Set([...this.players.values()].map((q) => q.name));
+    const p = {
+      id: this.nextId++, ws: BOT_WS, bot: true, name: botName(team, taken), team, joined: true,
+      alive: false, hp: 0, armor: 0, money: this.state === 'warmup' ? ECON.warmupMoney : ECON.startMoney,
+      x: 0, y: 0, z: 0, yaw: 0, pitch: 0, crouch: false,
+      primary: null, secondary: 'pistol', nades: { grenade: 0, smoke: 0, flash: 0 }, current: 'knife', ammo: {},
+      cos: cleanCosmetics(botCosmetics()), vote: null,
+      reloadUntil: 0, nextFire: 0, ackShot: 0, hasBomb: false, use: false,
+      plantProgress: 0, defuseProgress: 0, kills: 0, deaths: 0, ping: 0,
+      tp: 0, history: [], lastInput: 0, respawnAt: 0, lastChat: 0, freshLoadout: true,
+      killedBy: null, streak: 0, air: 0,
+    };
+    this.resetLoadout(p);
+    this.players.set(p.id, p);
+    if (this.state === 'warmup') this.spawnPlayer(p);
+    return p;
+  }
+
+  botTotal() {
+    let n = 0;
+    for (const p of this.players.values()) if (p.bot) n++;
+    return n;
+  }
+
+  humanCount(team) {
+    let n = 0;
+    for (const p of this.players.values()) if (p.joined && !p.bot && (team === undefined || p.team === team)) n++;
+    return n;
+  }
+
+  // Kolik botů má být v každém týmu: nejdřív počet z nastavení (vždy do menšího týmu),
+  // pak s doplňováním tolik, aby byly týmy stejně velké. Bez připojených lidí žádní boti.
+  wantedBots() {
+    const humans = this.humanCount();
+    const want = { E: 0, K: 0 };
+    if (!humans) return want;
+    const cap = MAX_PLAYERS - humans;
+    let e = this.humanCount('E'), k = this.humanCount('K');
+    const add = (t) => { want[t]++; if (t === 'E') e++; else k++; };
+    for (let i = 0; i < this.botCfg.n && want.E + want.K < cap; i++) {
+      add(e < k ? 'E' : k < e ? 'K' : want.E <= want.K ? 'E' : 'K');
+    }
+    if (this.botCfg.fill) while (e !== k && want.E + want.K < cap) add(e < k ? 'E' : 'K');
+    return want;
+  }
+
+  reconcileBots() {
+    const want = this.wantedBots();
+    const added = { E: 0, K: 0 }, removed = { E: 0, K: 0 };
+    for (const t of ['E', 'K']) {
+      const have = [...this.players.values()].filter((q) => q.bot && q.team === t);
+      let extra = have.length - want[t];
+      // přebyteční boti odcházejí: nejdřív mrtví a nejnovější; během kola (nákup i boj) jen mrtví,
+      // živí až po jeho konci – tým tak nikdy nezůstane náhle prázdný
+      have.sort((a, b) => (a.alive - b.alive) || (b.id - a.id));
+      const midRound = this.state === 'live' || this.state === 'freeze';
+      for (const q of have) {
+        if (extra <= 0) break;
+        if (q.alive && midRound && this.humanCount()) break;
+        this.removePlayer(q);
+        removed[t]++;
+        extra--;
+      }
+      for (let i = have.length; i < want[t]; i++) { this.addBot(t); added[t]++; }
+    }
+    const parts = [];
+    for (const t of ['E', 'K']) {
+      if (added[t]) parts.push(`+${added[t]} ${TEAMS[t].name}`);
+      if (removed[t]) parts.push(`−${removed[t]} ${TEAMS[t].name}`);
+    }
+    if (parts.length) this.broadcast({ t: 'chat', sys: true, m: `🤖 NPC: ${parts.join(', ')}` });
+  }
+
+  onBots(p, m) {
+    const cfg = { ...this.botCfg };
+    if (m.n !== undefined) {
+      if (!isNum(m.n)) return;
+      cfg.n = clamp(Math.round(m.n), 0, BOT_MAX);
+    }
+    if (m.fill !== undefined) cfg.fill = !!m.fill;
+    if (m.d !== undefined) {
+      if (typeof m.d !== 'string' || !BOT_DIFF_IDS.includes(m.d)) return;
+      cfg.diff = m.d;
+    }
+    if (cfg.n === this.botCfg.n && cfg.fill === this.botCfg.fill && cfg.diff === this.botCfg.diff) return;
+    const changes = [];
+    if (cfg.n !== this.botCfg.n) changes.push(`počet ${cfg.n}`);
+    if (cfg.fill !== this.botCfg.fill) changes.push(cfg.fill ? 'doplňování týmů zapnuto' : 'doplňování týmů vypnuto');
+    if (cfg.diff !== this.botCfg.diff) changes.push(`obtížnost ${BOT_DIFFS[cfg.diff].name}`);
+    this.botCfg = cfg;
+    this.broadcast({ t: 'chat', sys: true, m: `🤖 ${p.name} nastavil NPC: ${changes.join(', ')}.` });
+    this.botsAt = 0;
   }
 
   teamPlayers(team) {
@@ -159,7 +268,10 @@ class Game {
     return n;
   }
 
+  // automatický tým: rozhodují lidé (boti se pak dorovnají), při shodě celkový počet
   pickAutoTeam() {
+    const he = this.humanCount('E'), hk = this.humanCount('K');
+    if (he !== hk) return he < hk ? 'E' : 'K';
     const e = this.teamPlayers('E').length;
     const k = this.teamPlayers('K').length;
     if (e === k) return Math.random() < 0.5 ? 'E' : 'K';
@@ -178,6 +290,7 @@ class Game {
     p.team = team;
     p.freshLoadout = true;
     p.armor = 0;
+    this.botsAt = 0; // přepočítat boty hned v dalším ticku
     if (team) {
       this.broadcast({ t: 'chat', sys: true, m: `${p.name} se přidal k týmu ${TEAMS[team].name}.` });
       if (this.state === 'warmup') this.spawnPlayer(p);
@@ -357,7 +470,7 @@ class Game {
     if (!msg || typeof msg.t !== 'string') return;
     if (msg.t === 'join') {
       if (p.joined) return;
-      if (this.joinedCount() >= MAX_PLAYERS) { this.send(p, { t: 'full' }); return; }
+      if (this.humanCount() >= MAX_PLAYERS) { this.send(p, { t: 'full' }); return; }
       p.joined = true;
       p.name = cleanName(msg.name);
       p.cos = cleanCosmetics(msg.cos);
@@ -387,6 +500,12 @@ class Game {
         return this.onVote(p, msg.map);
       }
       case 'air': return this.onAir(p, msg);
+      case 'bots': {
+        const n = Date.now();
+        if (n - (p.lastBots || 0) < 300) return;
+        p.lastBots = n;
+        return this.onBots(p, msg);
+      }
       case 'chat': return this.onChat(p, msg);
       case 'ping':
         if (isNum(msg.r)) p.ping = clamp(Math.round(msg.r), 0, 9999);
@@ -601,6 +720,7 @@ class Game {
     }
     for (const [q, info] of dmgMap) this.damage(q, p, info.dmg, key, info.head);
     this.broadcast({ t: 'shot', i: p.id, w: key, o: o.map(r2), e: ends }, p);
+    this.bots.hear(p);
   }
 
   damage(victim, attacker, amount, weapon, head, backstab = false) {
@@ -618,6 +738,7 @@ class Game {
       this.send(attacker, { t: 'hit', d: dmg, h: head ? 1 : 0, k: killed ? 1 : 0, bs: backstab ? 1 : 0 });
     }
     this.send(victim, { t: 'hurt', d: dmg, from: attacker ? [r2(attacker.x), r2(attacker.z)] : null });
+    if (victim.bot) this.bots.hurt(victim, attacker);
     if (killed) this.kill(victim, attacker, weapon, head);
   }
 
@@ -693,6 +814,7 @@ class Game {
     }
     if (g.kind === 'flash') {
       this.broadcast({ t: 'flash', x: r2(g.x), y: r2(g.y + 0.3), z: r2(g.z) });
+      this.bots.flash([g.x, g.y + 0.3, g.z]);
       return;
     }
     const W = WEAPONS.grenade;
@@ -801,11 +923,8 @@ class Game {
     this.checkVotes();
   }
 
-  joinedCount() {
-    let n = 0;
-    for (const q of this.players.values()) if (q.joined) n++;
-    return n;
-  }
+  // připojení lidé (boti nehlasují a nepočítají se do limitu hráčů)
+  joinedCount() { return this.humanCount(); }
 
   checkVotes() {
     const v = this.voteTally();
@@ -940,6 +1059,9 @@ class Game {
       if (!p.alive) p.use = false;
     }
 
+    if (now >= this.botsAt) { this.botsAt = now + 500; this.reconcileBots(); }
+    this.bots.update(dt, now);
+
     this.updateGrenades(dt, now);
     this.updateStrikes(now);
     if (this.state !== 'warmup') this.updateBomb(dt, now);
@@ -1029,6 +1151,7 @@ class Game {
         k: p.kills, d: p.deaths, pg: p.ping,
         pl: p.plantProgress > 0 ? 1 : 0, df: p.defuseProgress > 0 ? 1 : 0,
         sk: p.team ? p.cos.skin[p.team] : 'classic', wr: p.cos.wraps[p.current] || 'factory',
+        ...(p.bot ? { bt: 1 } : {}),
       });
     }
     const b = this.bomb;
@@ -1053,6 +1176,7 @@ class Game {
       sm: this.smokes.map((s) => ({ i: s.id, x: r2(s.x), y: r2(s.y), z: r2(s.z), tl: r2((s.until - now) / 1000) })),
       map: this.mapId,
       vt: this.voteTally(),
+      bc: { n: this.botCfg.n, f: this.botCfg.fill ? 1 : 0, d: this.botCfg.diff },
       mc: this.mapChange ? { id: this.mapChange.id, tl: this.mapChange.at ? r2(Math.max(0, (this.mapChange.at - now) / 1000)) : -1 } : null,
     });
     for (const p of this.players.values()) {
@@ -1078,7 +1202,7 @@ const wss = new WebSocketServer({ server, maxPayload: 16 * 1024 });
 
 wss.on('connection', (ws) => {
   // limit platí pro připojené hráče (viz join); tady jen tvrdý strop otevřených spojení
-  if (game.players.size >= MAX_PLAYERS * 3) {
+  if (game.players.size - game.botTotal() >= MAX_PLAYERS * 3) {
     ws.send(JSON.stringify({ t: 'full' }));
     ws.close();
     return;

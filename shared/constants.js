@@ -166,3 +166,18 @@ export const AIRSTRIKE = {
 
 // Hod granátem – sdílí server i náhled trajektorie v prohlížeči.
 export const THROW = { far: 19, near: 9, up: 2.2, inherit: 0.8, maxInherit: 8 };
+
+// NPC boti – obtížnosti (server je používá pro AI, prohlížeč pro nabídku)
+// react = reakční doba (s), turn = rychlost otáčení (rad/s), aimErr = chyba míření (rad),
+// settle = za jak dlouho se mířidla ustálí (s), settleMin = zbytková chyba, head = šance mířit na hlavu,
+// view = dohled (m), fov = kosinus poloviny zorného úhlu, hear = slyšitelnost střelby (m),
+// burst = dávka u samopalů, spray = kontrola zpětného rázu (0–1), semi = prodleva mezi výstřely z pistole (s),
+// stop = zastaví se při střelbě, air = použije nálet.
+export const BOT_DIFFS = {
+  easy: { name: 'Lehká', desc: 'Pomalé reakce, často netrefí – pro začátečníky', react: 1.0, turn: 3.2, aimErr: 0.13, settle: 1.6, settleMin: 0.55, head: 0.05, view: 42, fov: 0.5, hear: 20, burst: 3, spray: 0.15, semi: 0.45, stop: false, air: false },
+  normal: { name: 'Střední', desc: 'Vyrovnaný soupeř pro běžnou hru', react: 0.5, turn: 5.5, aimErr: 0.06, settle: 1.1, settleMin: 0.32, head: 0.15, view: 62, fov: 0.34, hear: 28, burst: 5, spray: 0.45, semi: 0.25, stop: true, air: true },
+  hard: { name: 'Těžká', desc: 'Rychlé reakce, přesná muška, krátké dávky', react: 0.3, turn: 9, aimErr: 0.035, settle: 0.7, settleMin: 0.22, head: 0.3, view: 85, fov: 0.2, hear: 36, burst: 8, spray: 0.7, semi: 0.13, stop: true, air: true },
+  expert: { name: 'Expert', desc: 'Bleskové reakce a míření na hlavu', react: 0.18, turn: 14, aimErr: 0.019, settle: 0.45, settleMin: 0.15, head: 0.5, view: 120, fov: 0.1, hear: 45, burst: 12, spray: 0.9, semi: 0.06, stop: true, air: true },
+};
+export const BOT_DIFF_IDS = Object.keys(BOT_DIFFS);
+export const BOT_MAX = 10;

@@ -5,7 +5,7 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "test": "node test/maps-test.js && node test/server-test.js && node test/bomb-test.js && node test/air-test.js"
+    "test": "node test/maps-test.js && node test/server-test.js && node test/bomb-test.js && node test/air-test.js && node test/bot-test.js"
   },
   "license": "MIT",
   "dependencies": {

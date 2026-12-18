@@ -4,6 +4,7 @@ import WebSocket from 'ws';
 
 process.env.PORT = '3997';
 const { game, server } = await import('../server.js');
+game.botCfg = { n: 0, fill: false, diff: 'normal' }; // test bez NPC
 const { AIRSTRIKE, PLAYER } = await import('../shared/constants.js');
 const { isFree, lineOfSight } = await import('../shared/physics.js');
 

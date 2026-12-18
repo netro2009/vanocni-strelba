@@ -259,3 +259,24 @@ body.touch #air-ind { bottom: calc(env(safe-area-inset-bottom, 0px) + 70px); rig
 #map-status { min-height: 2.4em; }
 #map-change { position: absolute; left: 50%; top: 96px; transform: translateX(-50%); padding: 5px 14px; border-radius: 10px; background: rgba(10, 40, 25, .78); border: 1px solid rgba(61,220,132,.6); color: #fff; font-size: 14px; pointer-events: none; white-space: nowrap; }
 body.touch #map-change { top: auto; bottom: calc(env(safe-area-inset-bottom, 0px) + 104px); font-size: 12px; }
+
+/* NPC boti */
+.npc-hint { margin: 8px 0 0; }
+.npc-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 12px 0; font-weight: 600; }
+.npc-row small { font-weight: 400; color: #b8c6e6; }
+.stepper { display: flex; align-items: center; gap: 10px; }
+.stepper button { width: 44px; height: 44px; margin: 0; padding: 0; font-size: 24px; line-height: 1; }
+.stepper b { min-width: 2ch; text-align: center; font-size: 22px; }
+.npc-h { margin: 14px 0 6px; font-size: 16px; }
+.npc-diff { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+.npc-diff button { display: flex; flex-direction: column; align-items: flex-start; text-align: left; gap: 2px; margin: 0; background: rgba(255,255,255,.07); border: 2px solid rgba(255,255,255,.12); }
+.npc-diff button .info { font-size: 12px; font-weight: 400; color: #b8c6e6; }
+.npc-diff button.on { border-color: #ffd36b; background: rgba(255,211,107,.14); }
+#npc-status { margin-top: 12px; }
+.sb-bot { font-size: 11px; color: #9fb3d9; }
+@media (max-width: 520px) { .npc-diff { grid-template-columns: 1fr; } }
+@media (max-height: 520px) {
+  .npc-diff { grid-template-columns: repeat(4, 1fr); }
+  .npc-diff button .info { display: none; }
+  .npc-row { margin: 6px 0; }
+}

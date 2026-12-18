@@ -46,8 +46,26 @@ Pak otevři v prohlížeči **http://localhost:3000**.
 - Kdo kolo přežije, nechá si zbraně. Kdo padne, začíná znovu s pistolí.
 - **Nálet sobího spřežení:** za **4 zabití v řadě** bez vlastní smrti získáš nálet. Zamiř a stiskni **T** (na mobilu ✈️). Za 3 s (soupeři mezitím vidí na zemi červené kruhy a slyší sirénu) přeletí saně se soby a v řadě přes zamířené místo shodí 7 dárkových bomb. Nálet nezraní tebe ani spoluhráče, střechy před ním chrání. Zabití náletem se do další série nepočítají.
 
+## NPC boti
+Když hraješ sám nebo je vás lichý počet, doplní hru počítačoví protivníci a spoluhráči (jméno začíná 🤖, ve skóre mají místo pingu „BOT“). Nastavení najdeš ve hře v **Menu (Esc) → 🤖 NPC boti**. Platí pro celý server a změnit ho může kdokoli, kdo hraje.
+
+- **Počet NPC (0–10):** boti se přidávají vždy do menšího týmu.
+- **Dorovnávat týmy** (výchozí zapnuto): když je v jednom týmu víc lidí, NPC doplní ten druhý. Hraješ-li sám, dostaneš jednoho soupeře. Když se do slabšího týmu připojí člověk, jeden bot odejde.
+- **Obtížnost:**
+
+| Obtížnost | Jak hrají |
+|---|---|
+| Lehká | pomalé reakce (~1 s), velká chyba míření, střílí i v běhu |
+| Střední | vyrovnaný soupeř, při střelbě zastaví, krátké dávky |
+| Těžká | rychlé reakce, přesná muška, kontroluje zpětný ráz, úkroky stranou |
+| Expert | bleskové reakce, často míří na hlavu, vidí daleko |
+
+Boti hrají podle stejných pravidel jako lidé: nakupují zbraně a vestu, Krampusové nesou a pokládají bombu, skřítci brání stromy a bombu zneškodňují, chodí po schodech, střechách i interiérech. Slyší střelbu, otočí se na toho, kdo je zasáhl, kouř jim zakrývá výhled a prskavka je oslní. Za sérii zabití umí i nálet. Nově přidaní boti nastoupí od dalšího kola, v rozcvičce hned.
+
+Výchozí nastavení serveru jde změnit proměnnými prostředí: `BOTS=4` (počet), `BOTS_FILL=0` (vypne dorovnávání), `BOT_DIFF=hard` (`easy`, `normal`, `hard`, `expert`).
+
 ## Mapy
-Hráči si mapu vybírají hlasováním (klávesa **N** nebo *Menu → Mapa*). Jakmile pro mapu hlasuje **většina** hráčů, změní se: v rozcvičce po 5s odpočtu, během zápasu **po skončení aktuálního kola**. Menu ukazuje počty hlasů a kolik jich je potřeba, ve hře se zobrazí „Další mapa: …“. Opětovným klepnutím na mapu svůj hlas zrušíš. Když mapa většinu ztratí, změna se zruší.
+Hráči si mapu vybírají hlasováním (klávesa **N** nebo *Menu → Mapa*). Jakmile pro mapu hlasuje **většina** hráčů (boti nehlasují), změní se: v rozcvičce po 5s odpočtu, během zápasu **po skončení aktuálního kola**. Menu ukazuje počty hlasů a kolik jich je potřeba, ve hře se zobrazí „Další mapa: …“. Opětovným klepnutím na mapu svůj hlas zrušíš. Když mapa většinu ztratí, změna se zruší.
 
 | Mapa | Velikost | Popis |
 |---|---|---|
@@ -127,6 +145,7 @@ Na slabších telefonech nastav v menu kvalitu grafiky na *Nízká* (na dotykov�
 - Postavy jsou skutečné lidské modely s kostrou a animacemi (chůze, běh, sprint, podřep, smrt), na které hra za běhu „ušije“ kostýmy skřítků a krampusů. Zbraň drží obouruč a míří tam, kam se hráč dívá.
 - Zvuky zbraní se syntetizují za běhu (WebAudio): třesk, tlaková vlna, mechanika závěru, nábojnice, ozvěna podle vzdálenosti a zpoždění podle rychlosti zvuku. Žádné zvukové soubory se nestahují.
 - Mapy jsou v `shared/maps/`. Novou mapu přidáš souborem a zápisem v `shared/map.js`.
-- Max. 20 hráčů na server.
+- Max. 20 hráčů na server (lidé + boti; boti uvolní místo, když se připojí člověk).
+- Boti (`lib/bots.js`) běží jen na serveru. Po načtení mapy si postaví navigační síť po půlmetrech ve všech patrech (`lib/nav.js`) a cesty hledají přes předpočítaná pole vzdáleností a A*. Jeden tick s 10 boty trvá pod 1 ms.
 - Postavy a animace: Quaternius (quaternius.com), licence CC0 – viz `public/assets/characters/LICENSE.txt`.
-- Testy: `npm test` (průchodnost map, připojení, nákup, zásah do hlavy, kola, granáty, kouř, prskavka, hlasování o mapě, bomba).
+- Testy: `npm test` (průchodnost map, připojení, nákup, zásah do hlavy, kola, granáty, kouř, prskavka, hlasování o mapě, bomba, nálet, NPC boti – dorovnávání týmů, nastavení a simulované zápasy na všech mapách).

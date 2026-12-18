@@ -4,7 +4,7 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
-import { PLAYER, WEAPONS, TEAMS, SHOP, ROUND, NADES, AIRSTRIKE } from '/shared/constants.js';
+import { PLAYER, WEAPONS, TEAMS, SHOP, ROUND, NADES, AIRSTRIKE, BOT_MAX } from '/shared/constants.js';
 import { MAPS, WORLD, loadMap, DEFAULT_MAP } from '/shared/map.js';
 import { movePlayer, isFree, raycastWorld, lineOfSight, onIce, simulateThrow, raySphere } from '/shared/physics.js';
 import { buildWorld, DOT_TEX } from './world.js';
@@ -871,7 +871,7 @@ function updateTouchContext() {
 }
 
 // ---------------------------------------------------------------- okna (overlay)
-const OVERLAYS = { pause: 'pause', team: 'team-menu', buy: 'buy-menu', map: 'map-menu', locker: 'locker' };
+const OVERLAYS = { pause: 'pause', team: 'team-menu', buy: 'buy-menu', map: 'map-menu', locker: 'locker', npc: 'npc-menu' };
 function openOverlay(kind) {
   // otevření jiného okna během úprav rozložení úpravy ukončí (rozložení je už uložené)
   if (touch && touch.isEditing() && S.overlay === 'layout') { S.overlay = kind; touch.stopEdit(); }
@@ -886,10 +886,16 @@ function openOverlay(kind) {
   $('scoreboard').classList.add('hidden');
   if (kind === 'buy' && S.me) { S.lastBuyKey = ''; hud.renderBuy(S.me, TOUCH); }
   if (kind === 'team' && S.last) {
-    $('tm-e-count').textContent = `${S.last.pl.filter((p) => p.tm === 'E').length} hráčů`;
-    $('tm-k-count').textContent = `${S.last.pl.filter((p) => p.tm === 'K').length} hráčů`;
+    const cnt = (t) => {
+      const all = S.last.pl.filter((p) => p.tm === t);
+      const bots = all.filter((p) => p.bt).length;
+      return `${all.length - bots} ${all.length - bots === 1 ? 'hráč' : 'hráčů'}${bots ? ` + ${bots} NPC` : ''}`;
+    };
+    $('tm-e-count').textContent = cnt('E');
+    $('tm-k-count').textContent = cnt('K');
   }
   if (kind === 'map') { S.lastMapKey = ''; renderMapMenu(); }
+  if (kind === 'npc') { S.lastNpcKey = ''; renderNpcMenu(); }
   if (kind === 'locker') openLocker(S.team, onCosmeticsChanged);
   if (kind === 'pause') { syncSettingsUi(); hud.renderBindList(null); }
   if (touch) touch.setVisible(false);
@@ -945,6 +951,27 @@ function renderMapMenu() {
   S.lastMapKey = key;
   hud.renderMapVote(S.last, S.me ? S.me.vote : null);
 }
+// NPC boti: nastavení posílá server všem (platí pro celý server)
+function renderNpcMenu() {
+  if (!S.last) return;
+  const pl = S.last.pl;
+  const key = JSON.stringify(S.last.bc) + S.last.st + pl.map((p) => (p.bt ? 'b' : 'h') + p.tm).join('');
+  if (key === S.lastNpcKey) return;
+  S.lastNpcKey = key;
+  hud.renderNpcMenu(S.last);
+}
+$('npc-menu').addEventListener('click', (e) => {
+  const bc = (S.last && S.last.bc) || { n: 0 };
+  const step = e.target.closest('[data-npc-step]');
+  if (step) {
+    const n = Math.max(0, Math.min(BOT_MAX, bc.n + Number(step.dataset.npcStep)));
+    if (n !== bc.n) { send({ t: 'bots', n }); sfx.uiClick(); }
+    return;
+  }
+  const d = e.target.closest('[data-npc-diff]');
+  if (d) { send({ t: 'bots', d: d.dataset.npcDiff }); sfx.uiClick(); }
+});
+$('npc-fill').addEventListener('change', (e) => { send({ t: 'bots', fill: e.target.checked }); sfx.uiClick(); });
 $('map-list').addEventListener('click', (e) => {
   const b = e.target.closest('[data-map]');
   if (b) { send({ t: 'vote', map: b.dataset.map }); sfx.uiClick(); }
@@ -1006,6 +1033,7 @@ $('resume-btn').addEventListener('click', closeOverlay);
 $('pause-leave').addEventListener('click', () => location.reload());
 $('team-btn').addEventListener('click', () => openOverlay('team'));
 $('map-btn').addEventListener('click', () => openOverlay('map'));
+$('npc-btn').addEventListener('click', () => openOverlay('npc'));
 $('locker-btn').addEventListener('click', () => openOverlay('locker'));
 // úprava rozložení dotykových tlačítek (jen telefon/tablet)
 $('layout-btn').addEventListener('click', () => {
@@ -1694,6 +1722,7 @@ function updateHud() {
     }
   }
   if (S.overlay === 'map') renderMapMenu();
+  if (S.overlay === 'npc') renderNpcMenu();
   const radarPos = S.alive ? S.pos : camera.position;
   hud.drawRadar(radarPos, S.alive ? S.yaw : camera.rotation.y, s.pl, S.team, s.bomb, S.id, s.sm);
 }

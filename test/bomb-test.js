@@ -4,7 +4,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import WebSocket from 'ws';
 
 const PORT = 3998;
-const srv = spawn(process.execPath, ['server.js'], { env: { ...process.env, PORT: String(PORT) }, stdio: ['ignore', 'pipe', 'pipe'] });
+const srv = spawn(process.execPath, ['server.js'], { env: { ...process.env, PORT: String(PORT), BOTS: '0', BOTS_FILL: '0' }, stdio: ['ignore', 'pipe', 'pipe'] });
 let srvErr = '';
 srv.stderr.on('data', (d) => { srvErr += d; process.stderr.write(d); });
 
