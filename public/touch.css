@@ -328,6 +328,12 @@ body.touch #click-to-play { display: none !important; }
   border-color: #ffd36b;
   animation: tc-glow 1.4s ease-in-out infinite;
 }
+/* trik s nožem: vedle náletu */
+.tc-insp {
+  right: calc(var(--sr) + 8px + var(--u) + var(--g));
+  top: calc(var(--st) + 8px + var(--s) + var(--g) * 1.5);
+  background: radial-gradient(circle at 35% 30%, rgba(255,255,255,.45), rgba(200,16,46,.55) 72%);
+}
 /* ---------- vlastní rozložení tlačítek (nastavení) ---------- */
 #tc-layer .tc-btn.tc-custom { right: auto; bottom: auto; transform: translate(-50%, -50%); }
 #tc-layer .tc-btn.tc-custom.pressed { transform: translate(-50%, -50%) scale(.9); }

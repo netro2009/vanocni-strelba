@@ -869,6 +869,8 @@ export function bombWhistle(pos) {
 }
 
 export function getContext() { return A && A.live ? A.ctx : null; }
+/** Vstup pro hudbu: za hlavní hlasitostí, sdílí kompresor se zvuky (střelba hudbu přirozeně ztiší). */
+export function getMusicInput() { return A && A.live ? A.master : null; }
 
 // ------------------------------------------------------------------ ladění / testy
 

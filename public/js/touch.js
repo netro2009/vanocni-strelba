@@ -34,6 +34,7 @@ const BUTTONS = [
   { id: 'nade', icon: '💣', label: 'Granát', kind: 'tap', handler: 'onNade' },
   { id: 'use', icon: '✋', label: 'E', kind: 'hold' },
   { id: 'air', icon: '✈️', label: 'Nálet', kind: 'tap', handler: 'onAir' },
+  { id: 'insp', icon: '✨', label: 'Trik', kind: 'tap', handler: 'onInspect' },
   { id: 'buy', icon: '🛒', label: 'Obchod', kind: 'ui', handler: 'onBuy' },
   { id: 'score', icon: '📋', label: 'Skóre', kind: 'score' },
   { id: 'chat', icon: '💬', label: 'Chat', kind: 'ui', handler: 'onChat' },
@@ -453,9 +454,10 @@ export function createTouchControls(container, handlers = {}, options = {}) {
       useLabel: c.useLabel || null,
       isNade: !!c.isNade,
       hasAir: !!c.hasAir,
+      isKnife: !!c.isKnife,
     };
     if (n.alive === ctx.alive && n.canBuy === ctx.canBuy && n.scope === ctx.scope && n.altLabel === ctx.altLabel
-      && n.hasNades === ctx.hasNades && n.useLabel === ctx.useLabel && n.isNade === ctx.isNade && n.hasAir === ctx.hasAir) return;
+      && n.hasNades === ctx.hasNades && n.useLabel === ctx.useLabel && n.isNade === ctx.isNade && n.hasAir === ctx.hasAir && n.isKnife === ctx.isKnife) return;
     const prevAlive = ctx.alive;
     ctx = n;
     const alive = n.alive;
@@ -482,6 +484,7 @@ export function createTouchControls(container, handlers = {}, options = {}) {
     if (n.useLabel) setText(btn.use.lb, n.useLabel);
     show(btn.buy, n.canBuy);
     show(btn.air, alive && n.hasAir);
+    show(btn.insp, alive && n.isKnife);
   }
   setContext({ alive: true });
 

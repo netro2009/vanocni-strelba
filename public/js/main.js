@@ -16,6 +16,7 @@ import * as hud from './hud.js';
 import * as sfx from './audio.js';
 import { createAirstrikeFx } from './airstrike.js';
 import { createMushroomFx } from './mushroom.js';
+import { playMusic, setMusicVolume, setMusicTension, duckMusic } from './music.js';
 
 const $ = (id) => document.getElementById(id);
 const INTERP_DELAY = 100; // ms
@@ -77,6 +78,7 @@ function setMap(id) {
   clearSmokes();
   airFx.clear();
   mushFx.clear();
+  if (S.joined) playMusic(id); // každá mapa má vlastní znělku
 }
 
 window.addEventListener('resize', () => {
@@ -123,6 +125,8 @@ viewModel.position.copy(VM_BASE);
 viewModel.scale.setScalar(0.7);
 let vmWeapon = null, vmWeaponKey = '', vmHands = null, vmHandsKey = '';
 let vmKick = 0, vmSwing = 0, vmHeavy = 0;
+// animace zbraně v ruce: trik / prohlídka (F) a útok nožem
+let vmRest = null, vmTrick = null, vmAtk = null, lastTrick = '', slashSide = 1;
 // poloha mířidel zbraně v souřadnicích pohledové skupiny (pro míření přes mířidla)
 const vmSight = new THREE.Vector3(0, 0.05, 0);
 const ADS_ZOOM = { pistol: 0.82, magnum: 0.78, smg: 0.8, shotgun: 0.86, rifle: 0.7 };
@@ -137,6 +141,7 @@ function setViewWeapon(key) {
   if (vmWeapon) { viewModel.remove(vmWeapon.group); disposeModel(vmWeapon); }
   vmWeapon = makeWeaponModel(key, wrap, { view: true, lite: settings.quality === 'low' });
   vmWeaponKey = id;
+  vmRest = { p: vmWeapon.group.position.clone(), q: vmWeapon.group.quaternion.clone() };
   try {
     vmWeapon.group.updateMatrixWorld(true);
     const box = new THREE.Box3().setFromObject(vmWeapon.group);
@@ -464,7 +469,7 @@ function onMessage(m) {
     case 'boom':
       addExplosion([m.x, m.y, m.z], m.k === 'bomb');
       if (m.k === 'air') addExplosion([m.x, m.y + 0.6, m.z], false);
-      if (m.k === 'bomb') { mushFx.start([m.x, m.y - 0.5, m.z], camera); sfx.nukeRumble([m.x, m.y, m.z]); }
+      if (m.k === 'bomb') { mushFx.start([m.x, m.y - 0.5, m.z], camera); sfx.nukeRumble([m.x, m.y, m.z]); duckMusic(6, 0.12); }
       sfx.boom([m.x, m.y, m.z], m.k === 'bomb');
       if (Math.hypot(m.x - camera.position.x, m.z - camera.position.z) < (m.k === 'bomb' ? 30 : 14)) S.punch += 0.05;
       break;
@@ -487,10 +492,12 @@ function onMessage(m) {
     case 'roundEnd':
       hud.centerMsg(m.text, m.w.toLowerCase(), 4500);
       if (S.team) sfx.fanfare(m.w === S.team);
+      duckMusic(2.5);
       break;
     case 'matchEnd':
       hud.centerMsg(`🏆 ${TEAMS[m.w].name} vyhráli zápas ${m.score[m.w]}:${m.score[m.w === 'E' ? 'K' : 'E']}! Nový zápas za chvíli…`, m.w.toLowerCase(), 9000);
       if (S.team) sfx.fanfare(m.w === S.team);
+      duckMusic(3);
       break;
     case 'planted':
       hud.centerMsg(`💣 Uhelná bomba položena u stromu ${m.site}!`, 'k', 3000);
@@ -537,6 +544,7 @@ function onSnap(s, me) {
   S.snaps.push({ time: s.time, map: new Map(s.pl.map((p) => [p.i, p])), g: s.g });
   while (S.snaps.length > 40) S.snaps.shift();
   if (s.st === 'warmup' && S.roundState !== 'warmup') airFx.clear(); // server zrušil nálety
+  setMusicTension(s.st === 'live' && s.bomb && s.bomb.s === 'planted'); // položená bomba → napjatější hudba
   const newRound = s.rn !== S.lastRn || s.map !== S.lastMap;
   S.lastRn = s.rn; S.lastMap = s.map;
   S.last = s;
@@ -617,6 +625,10 @@ function switchWeapon(key) {
   S.nextFire = Math.max(S.nextFire, performance.now() + 200);
   setViewWeapon(key);
   vmSwing = 0.25;
+  vmAtk = null;
+  // nůž se do ruky vytáhne s otočkou
+  vmTrick = key === 'knife' ? { kind: 'draw', t: 0, dur: 0.5 } : null;
+  if (key === 'knife') vmSwing = 0;
   send({ t: 'switch', w: key });
 }
 
@@ -659,6 +671,7 @@ function pressAction(a) {
     case 'chat': openChat(); break;
     case 'scoreboard': $('scoreboard').classList.remove('hidden'); break;
     case 'airstrike': callAirstrike(); break;
+    case 'inspect': startInspect(); break;
     case 'help':
       S.helpOverride = !hud.el.keyhelp.classList.contains('hidden') ? false : true;
       break;
@@ -827,6 +840,7 @@ if (TOUCH) {
     onChat: () => openChat(),
     onJumpPress: () => { S.jumpBuffer = performance.now(); },
     onAir: () => { if (S.alive) callAirstrike(); },
+    onInspect: () => startInspect(),
     onLayoutChange: (l) => { settings.touchLayout = l; saveSetting('touchLayout'); },
   }, { layout: settings.touchLayout });
   touch.setVisible(false);
@@ -873,6 +887,7 @@ function updateTouchContext() {
     hasNades: NADES.some((n) => nd[n] > 0),
     useLabel,
     isNade: !!(w && w.type === 'nade'),
+    isKnife: S.current === 'knife',
     hasAir: !!(me && me.air && S.alive),
   });
 }
@@ -1001,6 +1016,8 @@ function startGame(team) {
   settings.name = name;
   saveSetting('name');
   sfx.initAudio();
+  setMusicVolume(settings.music);
+  playMusic(WORLD.id);
   send({ t: 'join', name, team, cos: settings.cos });
   S.joined = true;
   $('menu').classList.add('hidden');
@@ -1122,6 +1139,7 @@ const sliders = [
   ['tsens', 'touchSens', (v) => v.toFixed(2)],
   ['fov', 'fov', (v) => Math.round(v) + '°'],
   ['vol', 'vol', (v) => Math.round(v * 100) + ' %'],
+  ['music', 'music', (v) => (v > 0 ? Math.round(v * 100) + ' %' : 'vypnuto')],
 ];
 function syncSettingsUi() {
   for (const [id, key, fmt] of sliders) {
@@ -1141,6 +1159,7 @@ for (const [id, key, fmt] of sliders) {
     saveSetting(key);
     $(id + '-val').textContent = fmt(settings[key]);
     if (key === 'vol') sfx.setVolume(settings.vol);
+    if (key === 'music') setMusicVolume(settings.music);
   });
 }
 $('quality').addEventListener('change', () => {
@@ -1337,8 +1356,9 @@ function tryShoot() {
     S.nextFire = now + (heavy ? w.heavyRate : w.rate) * 1000;
     const d = aimDir(0);
     send({ t: 'shoot', seq: ++S.seq, time: serverNow() - INTERP_DELAY, dirs: [[d.x, d.y, d.z]], alt: heavy ? 1 : 0 });
-    vmSwing = heavy ? 0.55 : 0.35;
-    vmHeavy = heavy ? 1 : 0;
+    vmTrick = null;
+    if (heavy) vmAtk = { kind: 'stab', t: 0, dur: 0.6 };
+    else { slashSide = -slashSide; vmAtk = { kind: slashSide > 0 ? 'slashR' : 'slashL', t: 0, dur: 0.36 }; }
     sfx.swing(null);
     return;
   }
@@ -1658,12 +1678,158 @@ function updateViewModel(dt, time) {
   const knifeRot = S.current === 'knife' ? (vmHeavy ? -vmSwing * 4 : -vmSwing * 3) : 0;
   viewModel.rotation.set(vmKick * (0.15 - 0.1 * ad) + knifeRot - aimingNade * 0.5 - sa * 0.35, sa * 0.6, (reloading ? 0.35 : 0) + sa * 0.25);
   if (vmSwing <= 0) vmHeavy = 0;
+  animateHeldWeapon(dt);
   muzzleLight.intensity = Math.max(0, muzzleLight.intensity - dt * 90);
   flashSprite.material.opacity = Math.max(0, flashSprite.material.opacity - dt * 25);
   if (vmWeapon && vmWeapon.muzzle) {
     vmWeapon.muzzle.getWorldPosition(tmpV);
     camera.worldToLocal(tmpV);
     flashSprite.position.copy(tmpV);
+  }
+}
+
+// ---------------------------------------------------------------- triky s nožem a prohlídka zbraně
+const KNIFE_TRICKS = {
+  spin: { dur: 1.05, name: 'Točení' },
+  toss: { dur: 1.3, name: 'Vyhození a chycení' },
+  roll: { dur: 1.35, name: 'Vrtule' },
+  flip: { dur: 0.95, name: 'Motýlek' },
+  inspect: { dur: 2.2, name: 'Prohlídka' },
+};
+function startInspect() {
+  if (!S.alive || S.overlay || !vmWeapon || !S.joined) return;
+  const w = WEAPONS[S.current];
+  if (!w || w.type === 'nade' || S.scoped || (S.me && S.me.rl > 0)) return;
+  if (vmTrick && vmTrick.kind !== 'draw' && vmTrick.t < vmTrick.dur * 0.6) return; // nech dokončit
+  S.ads = false;
+  vmAtk = null;
+  if (S.current === 'knife') {
+    const kinds = Object.keys(KNIFE_TRICKS).filter((k) => k !== lastTrick);
+    const kind = kinds[Math.floor(Math.random() * kinds.length)];
+    lastTrick = kind;
+    vmTrick = { kind, t: 0, dur: KNIFE_TRICKS[kind].dur, snd: 0 };
+  } else vmTrick = { kind: 'gun', t: 0, dur: 2.0, snd: 0 };
+}
+const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
+const seg = (p, a, b) => clamp01((p - a) / (b - a));
+const easeIO = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
+const easeOut = (t) => 1 - Math.pow(1 - t, 3);
+const bump = (p) => Math.sin(Math.PI * clamp01(p));
+const _qT = new THREE.Quaternion(), _eT = new THREE.Euler(0, 0, 0, 'XYZ');
+function animateHeldWeapon(dt) {
+  if (!vmWeapon || !vmRest) return;
+  const g = vmWeapon.group;
+  g.position.copy(vmRest.p);
+  g.quaternion.copy(vmRest.q);
+  // trik se přeruší při střelbě, míření, přebíjení, sprintu i smrti
+  if (vmTrick && vmTrick.kind !== 'draw' && (!S.alive || S.ads || S.scoped || S.sprinting || S.nadeHold || (S.me && S.me.rl > 0))) vmTrick = null;
+  const vp = viewModel.position, vr = viewModel.rotation;
+  let kx = 0, ky = 0, kz = 0; // natočení zbraně kolem úchopu (rad)
+  if (vmTrick) {
+    const T = vmTrick;
+    T.t += dt;
+    const p = T.t / T.dur;
+    if (p >= 1) vmTrick = null;
+    else {
+      const sound = (at, fn) => { if (T.snd < at && p >= at) { T.snd = at; fn(); } };
+      switch (T.kind) {
+        case 'draw': // nůž přiletí zespodu s otočkou o 360°
+          kx = -(1 - easeOut(p)) * Math.PI * 2;
+          vp.y -= (1 - easeOut(p)) * 0.12;
+          break;
+        case 'spin': { // dvě otočky přes hřbet ruky
+          kx = easeIO(seg(p, 0.08, 0.9)) * Math.PI * 4;
+          vp.y += bump(p) * 0.05;
+          vr.z += bump(p) * 0.22;
+          sound(0.1, () => sfx.swing(null));
+          sound(0.5, () => sfx.swing(null));
+          break;
+        }
+        case 'toss': { // vyhodí nůž do vzduchu, ten se dvakrát přetočí a ruka ho chytí
+          const f = seg(p, 0.14, 0.8);
+          vp.y += (p < 0.14 ? -bump(p / 0.28) * 0.04 : 0) - bump(seg(p, 0.8, 1)) * 0.05;
+          g.position.y += 4 * f * (1 - f) * 0.55;
+          g.position.x -= bump(f) * 0.06;
+          kx = easeIO(f) * Math.PI * 4;
+          vr.x += bump(f) * 0.18; // pohled za nožem
+          sound(0.14, () => sfx.swing(null));
+          sound(0.8, () => sfx.uiClick());
+          break;
+        }
+        case 'roll': { // nůž přetočený bokem se roztočí kolem své osy jako vrtule
+          const b = bump(p);
+          vp.x -= b * 0.1;
+          vp.y += b * 0.03;
+          ky = b * 1.05;
+          kz = easeIO(seg(p, 0.15, 0.85)) * Math.PI * 6;
+          sound(0.15, () => sfx.swing(null));
+          break;
+        }
+        case 'flip': { // rychlé prohození v prstech (vodorovná otočka) s pohybem zápěstí
+          ky = easeIO(seg(p, 0.05, 0.85)) * Math.PI * 2;
+          vr.z -= bump(p) * 0.35;
+          vp.x -= bump(p) * 0.04;
+          sound(0.05, () => sfx.swing(null));
+          break;
+        }
+        case 'inspect': { // přiblížit, ukázat bok, přetočit na druhou stranu a zpět
+          const inn = easeIO(seg(p, 0, 0.25)) * (1 - easeIO(seg(p, 0.82, 1)));
+          vp.x -= inn * 0.12;
+          vp.y += inn * 0.04;
+          vp.z += inn * 0.05;
+          ky = inn * 1.25;
+          kz = easeIO(seg(p, 0.35, 0.6)) * Math.PI - easeIO(seg(p, 0.62, 0.82)) * Math.PI;
+          vr.x += inn * 0.12;
+          break;
+        }
+        case 'gun': { // prohlídka pistole/pušky: natočit bokem, naklonit, vrátit
+          const inn = easeIO(seg(p, 0, 0.25)) * (1 - easeIO(seg(p, 0.8, 1)));
+          const tilt = bump(seg(p, 0.3, 0.75));
+          vr.y += inn * 0.75;
+          vr.z += inn * 0.3 - tilt * 0.45;
+          vr.x += tilt * 0.15;
+          vp.x -= inn * 0.06;
+          vp.y += inn * 0.03;
+          break;
+        }
+        default:
+      }
+    }
+  }
+  if (vmAtk) {
+    const A = vmAtk;
+    A.t += dt;
+    const p = A.t / A.dur;
+    if (p >= 1 || S.current !== 'knife') vmAtk = null;
+    else if (A.kind === 'stab') {
+      // nápřah dozadu, prudký bod vpřed, návrat
+      const back = easeOut(seg(p, 0, 0.32)) * (1 - seg(p, 0.32, 0.45));
+      const thrust = easeOut(seg(p, 0.32, 0.5)) * (1 - easeIO(seg(p, 0.6, 1)));
+      vp.z += back * 0.1 - thrust * 0.26;
+      vp.y += back * 0.03 + thrust * 0.02;
+      vp.x -= thrust * 0.08;
+      vr.x += back * 0.35 - thrust * 0.15;
+      kx = -back * 0.5;
+    } else {
+      // sek: krátký nápřah na jednu stranu, švih přes celý obraz, návrat
+      const s = A.kind === 'slashR' ? 1 : -1;
+      const wind = easeOut(seg(p, 0, 0.22));
+      const swing = easeIO(seg(p, 0.22, 0.55));
+      const ret = easeIO(seg(p, 0.6, 1));
+      const k = (wind - swing * 2) * (1 - ret); // +1 nápřah … −1 konec švihu
+      vp.x += s * k * 0.14 + (s < 0 ? -0.05 : 0) * bump(seg(p, 0.1, 0.9));
+      vp.y += bump(seg(p, 0, 0.9)) * 0.05;
+      vp.z -= bump(seg(p, 0.2, 0.7)) * 0.08;
+      vr.y += s * k * 0.55;
+      vr.z += s * k * 0.5;
+      vr.x -= bump(seg(p, 0.15, 0.75)) * 0.25;
+      kz = -s * bump(seg(p, 0.1, 0.9)) * 1.1; // čepel naplocho
+    }
+  }
+  if (kx || ky || kz) {
+    _eT.set(kx, ky, kz);
+    _qT.setFromEuler(_eT);
+    g.quaternion.multiply(_qT);
   }
 }
 

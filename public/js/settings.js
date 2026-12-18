@@ -18,6 +18,7 @@ export const ACTIONS = [
   ['slot4', 'Granáty (opakovaně = další druh)', 'Digit4'],
   ['nade', 'Rychlý výběr granátu', 'KeyG'],
   ['airstrike', 'Nálet (za sérii zabití)', 'KeyT'],
+  ['inspect', 'Prohlédnout zbraň / trik s nožem', 'KeyF'],
   ['lastWeapon', 'Předchozí zbraň', 'KeyQ'],
   ['buy', 'Obchod', 'KeyB'],
   ['scoreboard', 'Tabulka skóre (držet)', 'Tab'],
@@ -46,6 +47,7 @@ export const settings = {
   sens: load('vs2_sens', 1.0),
   touchSens: load('vs2_touchSens', 1.0),
   vol: load('vs2_vol', 0.6),
+  music: load('vs2_music', 0.4),
   fov: load('vs2_fov', 80),
   invertY: load('vs2_invertY', false),
   crouchToggle: load('vs2_crouchToggle', false),
@@ -84,7 +86,7 @@ settings.cos.skin = { E: 'classic', K: 'classic', ...(settings.cos.skin || {}) }
 settings.cos.wraps = { ...(settings.cos.wraps || {}) };
 for (const w of WRAPPABLE) if (!settings.cos.wraps[w]) settings.cos.wraps[w] = 'factory';
 
-const KEYS = { sens: 'vs2_sens', touchSens: 'vs2_touchSens', vol: 'vs2_vol', fov: 'vs2_fov', invertY: 'vs2_invertY', crouchToggle: 'vs2_crouchToggle', adsToggle: 'vs2_adsToggle', touchLayout: 'vs2_touchLayout', showHints: 'vs2_hints', showFps: 'vs2_fps', quality: 'vs2_quality', name: 'vs2_name', binds: 'vs2_binds', cos: 'vs2_cos' };
+const KEYS = { music: 'vs2_music', sens: 'vs2_sens', touchSens: 'vs2_touchSens', vol: 'vs2_vol', fov: 'vs2_fov', invertY: 'vs2_invertY', crouchToggle: 'vs2_crouchToggle', adsToggle: 'vs2_adsToggle', touchLayout: 'vs2_touchLayout', showHints: 'vs2_hints', showFps: 'vs2_fps', quality: 'vs2_quality', name: 'vs2_name', binds: 'vs2_binds', cos: 'vs2_cos' };
 
 export function saveSetting(name) {
   if (KEYS[name]) save(KEYS[name], settings[name]);

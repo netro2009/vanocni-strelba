@@ -76,6 +76,16 @@ Hráči si mapu vybírají hlasováním (klávesa **N** nebo *Menu → Mapa*). J
 
 Okny se dá střílet (kulky jimi proletí), ale prolézt jimi nejde.
 
+### Znělky map
+Každá mapa má vlastní původní hudbu, která hraje potichu na pozadí (skládá se za běhu, nic se nestahuje). Při změně mapy se skladby prolnou. Když leží bomba, přidá se napínavý rytmus, a při konci kola nebo výbuchu bomby se hudba na chvíli ztiší. Hlasitost hudby se nastavuje zvlášť v *Esc → Hudba* (úplně doleva = vypnuto).
+
+| Mapa | Znělka | Nálada |
+|---|---|---|
+| Zasněžená vesnice | Rolničky nad náměstím | veselé zvonky, rolničky a pizzicato, 112 BPM |
+| Santova dílna | Ozubená kolečka | hrací strojek, tleskání, tikot a kovadlina, 128 BPM |
+| Zamrzlé jezero | Led pod hvězdami | celesta, ledové plochy a vítr, klidných 76 BPM |
+| Betlémské městečko | Hvězda nad Betlémem | loutna, darbuka a činelky nad bordunem, 96 BPM |
+
 Na ledu to klouže: rozjezd i brzdění trvají déle.
 
 ## Zbraně
@@ -119,6 +129,7 @@ Všechny klávesy jdou změnit v *Esc → Klávesy*. **H** ve hře ukáže nebo 
 | 1 / 2 / 3, Q, kolečko | výběr zbraně |
 | 4 nebo G | granáty (opakovaným stiskem další druh) |
 | T | nálet (když ho máš za sérii zabití) |
+| F | trik s nožem (náhodně: točení přes hřbet ruky, vyhození a chycení, vrtule, motýlek, prohlídka), u ostatních zbraní prohlídka zbraně |
 | B | obchod (čísla 1–9 nakoupí) |
 | E (držet) | položit / zneškodnit bombu |
 | Tab | tabulka skóre |
@@ -126,7 +137,9 @@ Všechny klávesy jdou změnit v *Esc → Klávesy*. **H** ve hře ukáže nebo 
 | M | změna týmu |
 | N | hlasování o mapě |
 | L | šatna |
-| Esc | menu a nastavení: citlivost, FOV, grafika, hlasitost, klávesy |
+| Esc | menu a nastavení: citlivost, FOV, grafika, hlasitost zvuků a hudby, klávesy |
+
+Nůž (cukrová hůlka) má vlastní animace: při vytažení se protočí, rychlé údery střídají sek zprava a zleva a silný úder je nápřah a bodnutí. Trik se přeruší výstřelem, mířením, přebíjením, sprintem i přepnutím zbraně.
 
 ## Telefon a tablet
 Hra se sama přepne na dotykové ovládání (vynutit jde adresou `?touch=1`). Hraje se na šířku.
@@ -134,6 +147,7 @@ Hra se sama přepne na dotykové ovládání (vynutit jde adresou `?touch=1`). H
 - Tah pravou polovinou obrazovky: rozhlížení
 - 🔥 střelba (při držení jde i mířit), ⤒ skok, ⤓ podřep, ↻ přebít, 🔀 další zbraň, 💣 granáty
 - 🎯 mířit (zapnout/vypnout) / silný úder / přepnout krátký a daleký hod, ✋ bomba, 🛒 obchod, 📋 skóre, 💬 chat, ☰ menu
+- ✨ trik s nožem (ukáže se, když držíš nůž), ✈️ nálet
 - **Vlastní rozložení tlačítek:** ☰ Menu → 📱 Upravit rozložení tlačítek. Tlačítka přetáhneš prstem, kam chceš, posuvníkem změníš jejich velikost a ↺ Výchozí vrátí původní rozložení. Nastavení se uloží v zařízení.
 
 Na slabších telefonech nastav v menu kvalitu grafiky na *Nízká* (na dotykových zařízeních je výchozí).
@@ -144,6 +158,7 @@ Na slabších telefonech nastav v menu kvalitu grafiky na *Nízká* (na dotykov�
 - Grafika běží na Three.js: PBR materiály, měkké stíny, tone mapping a na vysoké kvalitě i záře (bloom).
 - Postavy jsou skutečné lidské modely s kostrou a animacemi (chůze, běh, sprint, podřep, smrt), na které hra za běhu „ušije“ kostýmy skřítků a krampusů. Zbraň drží obouruč a míří tam, kam se hráč dívá.
 - Zvuky zbraní se syntetizují za běhu (WebAudio): třesk, tlaková vlna, mechanika závěru, nábojnice, ozvěna podle vzdálenosti a zpoždění podle rychlosti zvuku. Žádné zvukové soubory se nestahují.
+- Hudba (`public/js/music.js`) je syntetizovaná WebAudio: plánovač s předstihem, 32taktová forma A–B–A–C, vlastní dozvuk a samostatná hlasitost.
 - Mapy jsou v `shared/maps/`. Novou mapu přidáš souborem a zápisem v `shared/map.js`.
 - Max. 20 hráčů na server (lidé + boti; boti uvolní místo, když se připojí člověk).
 - Boti (`lib/bots.js`) běží jen na serveru. Po načtení mapy si postaví navigační síť po půlmetrech ve všech patrech (`lib/nav.js`) a cesty hledají přes předpočítaná pole vzdáleností a A*. Jeden tick s 10 boty trvá pod 1 ms.

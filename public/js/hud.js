@@ -305,7 +305,7 @@ export function renderKeyHelp(touch) {
     [`${k('forward')}${k('left')}${k('back')}${k('right')}`, 'pohyb'],
     [k('jump'), 'skok'], [k('crouch'), 'podřep'], [k('sprint'), 'sprint'], [k('walk'), 'tichá chůze'],
     ['<kbd>LTM</kbd>', 'střelba / hod'], ['<kbd>PTM</kbd>', 'zaměřit / úder / krátký hod'],
-    [k('reload'), 'přebít'], [`${k('slot1')}–${k('slot4')}`, 'zbraně'], [k('nade'), 'granát'], [k('airstrike'), 'nálet (série)'],
+    [k('reload'), 'přebít'], [`${k('slot1')}–${k('slot4')}`, 'zbraně'], [k('nade'), 'granát'], [k('airstrike'), 'nálet (série)'], [k('inspect'), 'trik nožem / prohlídka'],
     [k('use'), 'bomba (držet)'], [k('buy'), 'obchod'], [k('scoreboard'), 'skóre'],
     [k('chat'), 'chat'], [k('mapvote'), 'mapa'], [k('locker'), 'šatna'], [k('team'), 'tým'],
     ['<kbd>Esc</kbd>', 'menu a nastavení'], [k('help'), 'nápověda'],
