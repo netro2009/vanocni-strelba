@@ -773,7 +773,8 @@ if (TOUCH) {
     onMenu: () => openOverlay('pause'),
     onChat: () => openChat(),
     onJumpPress: () => { S.jumpBuffer = performance.now(); },
-  });
+    onLayoutChange: (l) => { settings.touchLayout = l; saveSetting('touchLayout'); },
+  }, { layout: settings.touchLayout });
   touch.setVisible(false);
 }
 function touchInput() {
@@ -824,6 +825,8 @@ function updateTouchContext() {
 // ---------------------------------------------------------------- okna (overlay)
 const OVERLAYS = { pause: 'pause', team: 'team-menu', buy: 'buy-menu', map: 'map-menu', locker: 'locker' };
 function openOverlay(kind) {
+  // otevření jiného okna během úprav rozložení úpravy ukončí (rozložení je už uložené)
+  if (touch && touch.isEditing() && S.overlay === 'layout') { S.overlay = kind; touch.stopEdit(); }
   if (S.overlay === 'locker' && kind !== 'locker') closeLocker();
   if (S.overlay === 'chat') closeChat();
   S.overlay = kind;
@@ -949,6 +952,14 @@ $('pause-leave').addEventListener('click', () => location.reload());
 $('team-btn').addEventListener('click', () => openOverlay('team'));
 $('map-btn').addEventListener('click', () => openOverlay('map'));
 $('locker-btn').addEventListener('click', () => openOverlay('locker'));
+// úprava rozložení dotykových tlačítek (jen telefon/tablet)
+$('layout-btn').addEventListener('click', () => {
+  if (!touch) return;
+  for (const id of Object.values(OVERLAYS)) $(id).classList.add('hidden');
+  S.overlay = 'layout';
+  S.act = {};
+  touch.startEdit(() => { if (S.overlay === 'layout') openOverlay('pause'); });
+});
 $('full-btn').addEventListener('click', () => {
   if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
   else tryFullscreen();

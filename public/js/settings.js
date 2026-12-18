@@ -49,6 +49,7 @@ export const settings = {
   invertY: load('vs2_invertY', false),
   crouchToggle: load('vs2_crouchToggle', false),
   adsToggle: load('vs2_adsToggle', false),
+  touchLayout: load('vs2_touchLayout', null),
   showHints: load('vs2_hints', true),
   showFps: load('vs2_fps', false),
   quality: load('vs2_quality', coarse ? 'low' : 'high'),
@@ -63,7 +64,7 @@ settings.cos.skin = { E: 'classic', K: 'classic', ...(settings.cos.skin || {}) }
 settings.cos.wraps = { ...(settings.cos.wraps || {}) };
 for (const w of WRAPPABLE) if (!settings.cos.wraps[w]) settings.cos.wraps[w] = 'factory';
 
-const KEYS = { sens: 'vs2_sens', touchSens: 'vs2_touchSens', vol: 'vs2_vol', fov: 'vs2_fov', invertY: 'vs2_invertY', crouchToggle: 'vs2_crouchToggle', adsToggle: 'vs2_adsToggle', showHints: 'vs2_hints', showFps: 'vs2_fps', quality: 'vs2_quality', name: 'vs2_name', binds: 'vs2_binds', cos: 'vs2_cos' };
+const KEYS = { sens: 'vs2_sens', touchSens: 'vs2_touchSens', vol: 'vs2_vol', fov: 'vs2_fov', invertY: 'vs2_invertY', crouchToggle: 'vs2_crouchToggle', adsToggle: 'vs2_adsToggle', touchLayout: 'vs2_touchLayout', showHints: 'vs2_hints', showFps: 'vs2_fps', quality: 'vs2_quality', name: 'vs2_name', binds: 'vs2_binds', cos: 'vs2_cos' };
 
 export function saveSetting(name) {
   if (KEYS[name]) save(KEYS[name], settings[name]);

@@ -227,6 +227,8 @@ kbd { display: inline-block; min-width: 1.6em; padding: 1px 6px; margin: 0 1px; 
   #bind-list { grid-template-columns: 1fr; }
 }
 body.touch #keyhelp, body.touch #fps { display: none; }
+.touch-only { display: none; }
+body.touch .touch-only { display: block; width: 100%; margin: 0 0 8px; }
 body.touch #prompts { display: none; }
 body.touch .controls { display: none; }
 body.touch #tab-keys .bind-row, body.touch [data-tab="tab-keys"] { display: none; }

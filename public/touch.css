@@ -6,9 +6,9 @@
   --sr: env(safe-area-inset-right, 0px);
   --st: env(safe-area-inset-top, 0px);
   --sb: env(safe-area-inset-bottom, 0px);
-  --F: clamp(70px, 22vmin, 110px);           /* hlavní střelba */
-  --u: clamp(46px, 13.5vmin, 68px);          /* běžné tlačítko */
-  --s: clamp(36px, 10.5vmin, 48px);          /* malá horní tlačítka */
+  --F: calc(clamp(70px, 22vmin, 110px) * var(--k, 1));           /* hlavní střelba */
+  --u: calc(clamp(46px, 13.5vmin, 68px) * var(--k, 1));          /* běžné tlačítko */
+  --s: calc(clamp(36px, 10.5vmin, 48px) * var(--k, 1));          /* malá horní tlačítka */
   --g: clamp(6px, 1.8vmin, 12px);            /* mezera */
   --R: calc(var(--sr) + clamp(8px, 2.5vmin, 20px));   /* odsazení střelby zprava */
   --B: calc(var(--sb) + clamp(64px, 17vmin, 100px));  /* odsazení střelby zdola (nad nábojemi) */
@@ -319,3 +319,28 @@ body.touch .sb-team { min-width: 0; }
 body.touch #scoreboard table { font-size: clamp(10px, 3vmin, 14px); }
 body.touch #scoreboard td, body.touch #scoreboard th { padding: 2px 3px; }
 body.touch #click-to-play { display: none !important; }
+
+/* ---------- vlastní rozložení tlačítek (nastavení) ---------- */
+#tc-layer .tc-btn.tc-custom { right: auto; bottom: auto; transform: translate(-50%, -50%); }
+#tc-layer .tc-btn.tc-custom.pressed { transform: translate(-50%, -50%) scale(.9); }
+#tc-layer.tc-editing { background: rgba(5, 12, 30, .35); }
+#tc-layer.tc-editing .tc-btn,
+#tc-layer.tc-editing .tc-btn.tc-off { display: flex; animation: none; outline: 2px dashed rgba(255, 215, 120, .85); outline-offset: 3px; cursor: grab; }
+#tc-layer.tc-editing .tc-btn.dragging { outline-color: #3ddc84; background: radial-gradient(circle at 35% 30%, rgba(160,255,190,.5), rgba(20,130,70,.6) 75%); }
+#tc-layer.tc-editing .tc-hint, #tc-layer.tc-editing .tc-stick { display: none; }
+#tc-edit-bar {
+  position: fixed; z-index: 9; left: 50%; top: calc(env(safe-area-inset-top, 0px) + 6px); transform: translateX(-50%);
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px 12px;
+  max-width: calc(100vw - 24px); padding: 6px 10px; border-radius: 14px;
+  background: rgba(10, 20, 45, .92); border: 1px solid rgba(255, 215, 120, .5); color: #fff;
+  font: 600 14px "Segoe UI", system-ui, -apple-system, sans-serif; box-shadow: 0 4px 18px rgba(0,0,0,.5);
+  touch-action: manipulation;
+}
+#tc-edit-bar.hidden { display: none; }
+#tc-edit-bar.bottom { top: auto; bottom: calc(env(safe-area-inset-bottom, 0px) + 6px); }
+#tc-edit-bar .tc-eb-t { width: 100%; text-align: center; color: #ffd36b; }
+#tc-edit-bar label { display: flex; align-items: center; gap: 8px; }
+#tc-edit-bar input[type=range] { width: 110px; margin: 0; padding: 0; }
+#tc-edit-bar b { min-width: 46px; }
+#tc-edit-bar button { width: auto; margin: 0; font: inherit; padding: 6px 12px; border-radius: 10px; border: 1px solid rgba(255,255,255,.4); background: rgba(255,255,255,.12); color: #fff; }
+#tc-edit-bar .tc-eb-done { background: #2e9e5b; border-color: #3ddc84; }

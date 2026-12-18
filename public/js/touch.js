@@ -39,7 +39,7 @@ const BUTTONS = [
   { id: 'menu', icon: '☰', label: 'Menu', kind: 'ui', handler: 'onMenu' },
 ];
 
-export function createTouchControls(container, handlers = {}) {
+export function createTouchControls(container, handlers = {}, options = {}) {
   const forced = queryForce() === true;
   const call = (name, ...args) => {
     const fn = handlers[name];
@@ -102,6 +102,91 @@ export function createTouchControls(container, handlers = {}) {
   container.appendChild(layer);
   container.appendChild(rotate);
 
+  // ------------------------------------------------------------------ vlastní rozložení
+  // layout = { pos: { id: [x, y] } (střed tlačítka jako podíl šířky/výšky obrazovky), size: 0.7–1.4 }
+  let layout = sanitizeLayout(options.layout);
+  let editing = false, onEditDone = null;
+  const editBar = document.createElement('div');
+  editBar.id = 'tc-edit-bar';
+  editBar.className = 'hidden';
+  editBar.innerHTML = '<div class="tc-eb-t">✋ Přetáhni tlačítka, kam ti vyhovují</div>'
+    + '<label class="tc-eb-size">Velikost <input type="range" min="70" max="140" step="5"><b></b></label>'
+    + '<button type="button" class="tc-eb-move" title="Přesunout lištu">⇅</button>'
+    + '<button type="button" class="tc-eb-reset">↺ Výchozí</button>'
+    + '<button type="button" class="tc-eb-done">✔ Hotovo</button>';
+  container.appendChild(editBar);
+  const sizeInput = editBar.querySelector('input');
+  const sizeOut = editBar.querySelector('b');
+
+  function sanitizeLayout(l) {
+    const out = { pos: {}, size: 1 };
+    if (!l || typeof l !== 'object') return out;
+    const sz = Number(l.size);
+    if (Number.isFinite(sz)) out.size = Math.max(0.7, Math.min(1.4, sz));
+    if (l.pos && typeof l.pos === 'object') {
+      for (const def of BUTTONS) {
+        const v = l.pos[def.id];
+        if (Array.isArray(v) && v.length === 2 && v.every((n) => Number.isFinite(n))) {
+          out.pos[def.id] = [Math.max(0, Math.min(1, v[0])), Math.max(0, Math.min(1, v[1]))];
+        }
+      }
+    }
+    return out;
+  }
+  function applyLayout() {
+    layer.style.setProperty('--k', String(layout.size));
+    for (const b of Object.values(btn)) {
+      const v = layout.pos[b.def.id];
+      if (v) {
+        b.el.classList.add('tc-custom');
+        b.el.style.left = (v[0] * 100).toFixed(3) + '%';
+        b.el.style.top = (v[1] * 100).toFixed(3) + '%';
+      } else {
+        b.el.classList.remove('tc-custom');
+        b.el.style.left = '';
+        b.el.style.top = '';
+      }
+    }
+    sizeInput.value = String(Math.round(layout.size * 100));
+    sizeOut.textContent = Math.round(layout.size * 100) + ' %';
+  }
+  function emitLayout() {
+    const copy = { pos: { ...layout.pos }, size: layout.size };
+    call('onLayoutChange', copy);
+  }
+  function setLayout(l) { layout = sanitizeLayout(l); applyLayout(); }
+  function getLayout() { return { pos: { ...layout.pos }, size: layout.size }; }
+  function startEdit(done) {
+    releaseAll();
+    editing = true;
+    onEditDone = typeof done === 'function' ? done : null;
+    layer.classList.add('tc-editing');
+    layer.classList.remove('tc-hidden');
+    visible = true;
+    editBar.classList.remove('hidden');
+  }
+  function stopEdit() {
+    if (!editing) return;
+    releaseAll();
+    editing = false;
+    layer.classList.remove('tc-editing');
+    editBar.classList.add('hidden');
+    const cb = onEditDone;
+    onEditDone = null;
+    if (cb) { try { cb(); } catch (err) { console.error(err); } }
+  }
+  function moveButton(b, cx, cy) {
+    const rc = b.el.getBoundingClientRect();
+    const W = window.innerWidth, H = window.innerHeight;
+    const hw = Math.min(W / 2, rc.width / 2), hh = Math.min(H / 2, rc.height / 2);
+    cx = Math.max(hw, Math.min(W - hw, cx));
+    cy = Math.max(hh, Math.min(H - hh, cy));
+    layout.pos[b.def.id] = [cx / W, cy / H];
+    b.el.classList.add('tc-custom');
+    b.el.style.left = (cx / W * 100).toFixed(3) + '%';
+    b.el.style.top = (cy / H * 100).toFixed(3) + '%';
+  }
+
   // ------------------------------------------------------------------ ukazatele
   // pointerId -> { kind: 'stick'|'look'|'btn', ... }
   const active = new Map();
@@ -163,6 +248,7 @@ export function createTouchControls(container, handlers = {}) {
   // --- vrstva: joystick a rozhlížení
   function onLayerDown(e) {
     if (!acceptPointer(e) || destroyed) return;
+    if (editing) { e.preventDefault(); return; }
     if (e.target.closest && e.target.closest('.tc-btn')) return; // řeší tlačítko
     e.preventDefault();
     if (e.clientX < window.innerWidth * LOOK_ZONE && stickId === null) {
@@ -211,6 +297,15 @@ export function createTouchControls(container, handlers = {}) {
     e.preventDefault();
     e.stopPropagation();
     capture(b.el, e);
+    if (editing) {
+      // úprava rozložení: tlačítko se jen přesouvá, akce se nespouští
+      if (b.pointers.size) return;
+      const rc = b.el.getBoundingClientRect();
+      b.pointers.add(e.pointerId);
+      b.el.classList.add('dragging');
+      active.set(e.pointerId, { kind: 'drag', btn: b, ox: e.clientX - (rc.left + rc.width / 2), oy: e.clientY - (rc.top + rc.height / 2) });
+      return;
+    }
     b.pointers.add(e.pointerId);
     b.el.classList.add('pressed');
     const { def } = b;
@@ -249,6 +344,10 @@ export function createTouchControls(container, handlers = {}) {
     if (!p) return;
     e.preventDefault();
     e.stopPropagation();
+    if (p.kind === 'drag') {
+      moveButton(b, e.clientX - p.ox, e.clientY - p.oy);
+      return;
+    }
     if (p.kind === 'fire') {
       lookDX += e.clientX - p.x;
       lookDY += e.clientY - p.y;
@@ -263,6 +362,11 @@ export function createTouchControls(container, handlers = {}) {
     if (!b.pointers.has(pointerId)) return;
     b.pointers.delete(pointerId);
     active.delete(pointerId);
+    if (p && p.kind === 'drag') {
+      b.el.classList.remove('dragging');
+      emitLayout();
+      return;
+    }
     if (b.pointers.size === 0) b.el.classList.remove('pressed');
     if (b.def.kind === 'score' && b.pointers.size === 0) call('onScoreboard', false);
     if (b.def.kind === 'ui' && fireUi && p) {
@@ -302,6 +406,15 @@ export function createTouchControls(container, handlers = {}) {
   on(layer, 'contextmenu', stop);
   on(layer, 'gesturestart', stop);
   on(rotate, 'touchmove', stop, { passive: false });
+  on(sizeInput, 'input', () => {
+    const v = Number(sizeInput.value) / 100;
+    if (Number.isFinite(v)) { layout.size = Math.max(0.7, Math.min(1.4, v)); applyLayout(); emitLayout(); }
+  });
+  on(editBar.querySelector('.tc-eb-reset'), 'click', () => { layout = sanitizeLayout(null); applyLayout(); emitLayout(); });
+  on(editBar.querySelector('.tc-eb-done'), 'click', () => stopEdit());
+  on(editBar.querySelector('.tc-eb-move'), 'click', () => editBar.classList.toggle('bottom'));
+  on(window, 'resize', () => applyLayout());
+  applyLayout();
 
   function releaseAll() {
     for (const b of Object.values(btn)) {
@@ -371,6 +484,7 @@ export function createTouchControls(container, handlers = {}) {
 
   function setVisible(v) {
     v = !!v;
+    if (editing) return; // během úprav rozložení zůstává vrstva vidět
     if (v === visible) return;
     visible = v;
     layer.classList.toggle('tc-hidden', !v);
@@ -391,7 +505,8 @@ export function createTouchControls(container, handlers = {}) {
     listeners.length = 0;
     layer.remove();
     rotate.remove();
+    editBar.remove();
   }
 
-  return { state, consumeLook, setVisible, setContext, destroy, element: layer };
+  return { state, consumeLook, setVisible, setContext, destroy, element: layer, setLayout, getLayout, startEdit, stopEdit, isEditing: () => editing };
 }

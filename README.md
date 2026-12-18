@@ -111,6 +111,7 @@ Hra se sama přepne na dotykové ovládání (vynutit jde adresou `?touch=1`). H
 - Tah pravou polovinou obrazovky: rozhlížení
 - 🔥 střelba (při držení jde i mířit), ⤒ skok, ⤓ podřep, ↻ přebít, 🔀 další zbraň, 💣 granáty
 - 🎯 mířit (zapnout/vypnout) / silný úder / přepnout krátký a daleký hod, ✋ bomba, 🛒 obchod, 📋 skóre, 💬 chat, ☰ menu
+- **Vlastní rozložení tlačítek:** ☰ Menu → 📱 Upravit rozložení tlačítek. Tlačítka přetáhneš prstem, kam chceš, posuvníkem změníš jejich velikost a ↺ Výchozí vrátí původní rozložení. Nastavení se uloží v zařízení.
 
 Na slabších telefonech nastav v menu kvalitu grafiky na *Nízká* (na dotykových zařízeních je výchozí).
 
