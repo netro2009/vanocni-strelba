@@ -1,5 +1,9 @@
 # 🎄 Vánoční střílečka – Skřítci vs. Krampusové
 
+[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/netro2009/vanocni-strelba)
+
+**Zveřejnění zdarma:** klikni na tlačítko výše, přihlas se na Render přes GitHub a potvrď **Apply**. Za 2–3 minuty dostaneš adresu `https://….onrender.com`, kterou pošleš kamarádům.
+
 Týmová multiplayerová 3D akce v prohlížeči. Hraje se na třech zimních mapách: ve vesnici, v Santově dílně a u zamrzlého jezera. Funguje na počítači i na telefonu a tabletu.
 Krampusové se snaží položit **uhelnou bombu** pod vánoční strom A nebo B a skřítci ji brání.
 
