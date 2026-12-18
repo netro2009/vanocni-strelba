@@ -110,7 +110,7 @@ Všechny klávesy jdou změnit v *Esc → Klávesy*. **H** ve hře ukáže nebo 
 |---|---|
 | WASD | pohyb |
 | Mezerník | skok |
-| Ctrl / C | podřep (přesnější střelba). Jde přepnout na zapínání stiskem. |
+| C | podřep (přesnější střelba). Jde přepnout na zapínání stiskem. Ctrl záměrně ne: Ctrl + W v prohlížeči zavírá kartu. |
 | Shift (držet) | sprint: rychlejší běh dopředu (8,4 m/s místo 6). Spotřebovává výdrž (asi 4,5 s) a během sprintu nejde střílet. |
 | X (držet) | tichá chůze (nejsou slyšet kroky) |
 | Levé tlačítko | střelba / rychlý úder / dlouhý hod granátem |

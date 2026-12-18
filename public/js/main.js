@@ -707,6 +707,9 @@ document.addEventListener('keydown', (e) => {
   }
   if (!S.joined) return;
   if (S.overlay === 'chat') return; // řeší políčko chatu
+  // zkratky prohlížeče s Ctrl/Cmd (Ctrl+R znovu načte stránku, Ctrl+S, Ctrl+D…) ve hře nic nedělají;
+  // Ctrl+W stránka zablokovat nemůže – proti zavření chrání dotaz v beforeunload a zámek klávesnice
+  if (e.ctrlKey || e.metaKey) e.preventDefault();
   const acts = actionsFor(e.code);
   if (e.code === 'Tab' || e.code === 'Space' || acts.includes('scoreboard') || acts.includes('chat')) e.preventDefault();
   if (S.overlay) {
@@ -1030,7 +1033,24 @@ document.querySelectorAll('.close-btn').forEach((b) => b.addEventListener('click
   closeOverlay();
 }));
 $('resume-btn').addEventListener('click', closeOverlay);
-$('pause-leave').addEventListener('click', () => location.reload());
+$('pause-leave').addEventListener('click', () => { S.leaving = true; location.reload(); });
+// omylem zavřená karta (Ctrl+W, Ctrl+Q…) – prohlížeč se nejdřív zeptá, jestli opravdu odejít
+window.addEventListener('beforeunload', (e) => {
+  if (!S.joined || S.leaving) return;
+  e.preventDefault();
+  e.returnValue = '';
+});
+// na celé obrazovce (Chrome, Edge) si hra přivlastní i zkratky jako Ctrl+W nebo Ctrl+T
+document.addEventListener('fullscreenchange', () => {
+  const kb = navigator.keyboard;
+  if (!kb || !kb.lock) return;
+  try {
+    if (document.fullscreenElement) {
+      const p = kb.lock(['KeyW', 'KeyT', 'KeyN', 'KeyQ', 'KeyR', 'KeyA', 'KeyS', 'KeyD', 'KeyE', 'KeyF', 'Tab']);
+      if (p && p.catch) p.catch(() => {});
+    } else kb.unlock();
+  } catch { /* nepodporováno */ }
+});
 $('team-btn').addEventListener('click', () => openOverlay('team'));
 $('map-btn').addEventListener('click', () => openOverlay('map'));
 $('npc-btn').addEventListener('click', () => openOverlay('npc'));

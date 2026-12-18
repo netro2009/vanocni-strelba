@@ -7,7 +7,7 @@ export const ACTIONS = [
   ['left', 'Doleva', 'KeyA'],
   ['right', 'Doprava', 'KeyD'],
   ['jump', 'Skok', 'Space'],
-  ['crouch', 'Podřep', 'ControlLeft'],
+  ['crouch', 'Podřep', 'KeyC'],
   ['sprint', 'Sprint (držet)', 'ShiftLeft'],
   ['walk', 'Tichá chůze (držet)', 'KeyX'],
   ['reload', 'Přebít', 'KeyR'],
@@ -58,6 +58,16 @@ export const settings = {
   binds: { ...DEFAULT_BINDS, ...load('vs2_binds', {}) },
   cos: load('vs2_cos', { skin: { E: 'classic', K: 'classic' }, wraps: {} }),
 };
+// Podřep býval na Ctrl – jenže Ctrl + W (dopředu) zavře kartu prohlížeče a Ctrl + R ji znovu načte.
+// Starší uložené nastavení jednou přesuneme na C (pokud C nepoužívá jiná akce).
+if (!load('vs2_ctrlFix', false)) {
+  const b = settings.binds;
+  if ((b.crouch === 'ControlLeft' || b.crouch === 'ControlRight') && !Object.entries(b).some(([id, k]) => id !== 'crouch' && k === 'KeyC')) {
+    b.crouch = 'KeyC';
+    save('vs2_binds', b);
+  }
+  save('vs2_ctrlFix', true);
+}
 // starší uložené klávesy: sprint a tichá chůze nesmí sdílet klávesu
 if (settings.binds.walk === settings.binds.sprint) settings.binds.walk = DEFAULT_BINDS.walk === settings.binds.sprint ? 'KeyX' : DEFAULT_BINDS.walk;
 // nově přidané akce (např. nálet) nesmí převzít klávesu, kterou si hráč už dřív přiřadil jinam
