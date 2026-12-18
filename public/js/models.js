@@ -1975,7 +1975,7 @@ function playerTemplate(team, skinId, lite) {
 
 const smooth = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 
-export function makePlayerModel(team, skinId = 'classic', opts = {}) {
+function makePlayerModelLegacy(team, skinId = 'classic', opts = {}) {
   const lite = !!opts.lite;
   const K = team === 'K';
   const D = K ? KR : ELF;
@@ -2134,7 +2134,7 @@ export function makePlayerModel(team, skinId = 'classic', opts = {}) {
 }
 
 // ------------------------------------------------------------------ ruce v pohledu z první osoby
-export function makeViewHands(team, skinId = 'classic', opts = {}) {
+function makeViewHandsLegacy(team, skinId = 'classic', opts = {}) {
   const lite = !!opts.lite;
   const skin = skinOf(team, skinId);
   const k = team === 'K';
@@ -2187,4 +2187,1552 @@ export function makeNameTag(text, color) {
   sp.scale.set(1.6, 0.4, 1);
   sp.renderOrder = 10;
   return sp;
+}
+
+// ==================================================================================================
+// SKINNED POSTAVY (v3)
+// Základ: „Universal Base Characters – Superhero Male“ a „Universal Animation Library“ od Quaternius
+// (CC0 1.0, viz public/assets/characters/LICENSE.txt). Jeden souvislý SkinnedMesh se skeletem,
+// kostýmy jsou z části „ušité“ přímo z těla (přebarvení + odsazení podél normál, sdílí váhy kostí),
+// doplňky (čepice, rohy, uši, kopyta, řetězy, srst…) jsou skinované k nejbližší kosti. Vše je sdílené
+// mezi instancemi (geometrie, materiály, textury); instance = SkeletonUtils.clone šablony.
+// ==================================================================================================
+const CHAR_FILES = {
+  base: new URL('../assets/characters/base_male.glb', import.meta.url).href,
+  anims: new URL('../assets/characters/anims.glb', import.meta.url).href,
+};
+const CHAR_BONES = ['root', 'pelvis', 'spine_01', 'spine_02', 'spine_03', 'neck_01', 'Head', 'clavicle_l', 'clavicle_r',
+  'upperarm_l', 'upperarm_r', 'lowerarm_l', 'lowerarm_r', 'hand_l', 'hand_r', 'thigh_l', 'thigh_r', 'calf_l', 'calf_r',
+  'foot_l', 'foot_r', 'ball_l', 'ball_r'];
+const CHAR_CLIPS = { idle: 'Idle_Loop', walk: 'Walk_Loop', jog: 'Jog_Fwd_Loop', sprint: 'Sprint_Loop', cidle: 'Crouch_Idle_Loop', cwalk: 'Crouch_Fwd_Loop', death: 'Death01' };
+const FINGERS = ['index', 'middle', 'ring', 'pinky'];
+
+let CH = null; // připravená data (null = nenačteno / chyba → záložní postavy)
+let charPromise = null;
+
+// Načte modely a animace. Vždy se splní (nikdy nezamítne); vrací true, pokud jsou k dispozici nové postavy.
+export function preloadCharacters() {
+  if (!charPromise) {
+    charPromise = (async () => {
+      try {
+        const [{ GLTFLoader }, SU] = await Promise.all([
+          import('three/addons/loaders/GLTFLoader.js'),
+          import('three/addons/utils/SkeletonUtils.js'),
+        ]);
+        const loader = new GLTFLoader();
+        let timer = null;
+        const timeout = new Promise((_, rej) => { timer = setTimeout(() => rej(new Error('timeout')), 25000); });
+        const [base, anims] = await Promise.race([
+          Promise.all([loader.loadAsync(CHAR_FILES.base), loader.loadAsync(CHAR_FILES.anims)]),
+          timeout,
+        ]).finally(() => clearTimeout(timer));
+        CH = prepareCharacters(base, anims, SU.clone);
+        // ověření: šablona i instance se musí dát postavit
+        const test = makeSkinnedPlayer('E', 'classic', { lite: true });
+        test.dispose();
+        return true;
+      } catch (err) {
+        console.warn('[models] Nové postavy se nepodařilo načíst, používám záložní:', err);
+        CH = null;
+        return false;
+      }
+    })();
+  }
+  return charPromise;
+}
+
+const _v1 = new THREE.Vector3(), _v2 = new THREE.Vector3(), _v3 = new THREE.Vector3(), _v4 = new THREE.Vector3(), _v5 = new THREE.Vector3();
+const _q1 = new THREE.Quaternion(), _q2 = new THREE.Quaternion(), _q3 = new THREE.Quaternion();
+const _m1 = new THREE.Matrix4(), _m2 = new THREE.Matrix4();
+const sstep = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+
+function zoneOfBone(name) {
+  if (name === 'Head') return 'head';
+  if (name === 'neck_01') return 'neck';
+  if (name === 'spine_02' || name === 'spine_03' || name.startsWith('clavicle')) return 'chest';
+  if (name === 'spine_01') return 'waist';
+  if (name === 'pelvis' || name === 'root') return 'pelvis';
+  if (name.startsWith('upperarm')) return 'upperarm';
+  if (name.startsWith('lowerarm')) return 'forearm';
+  if (name.startsWith('thigh')) return 'thigh';
+  if (name.startsWith('calf')) return 'calf';
+  if (name.startsWith('foot') || name.startsWith('ball')) return 'foot';
+  return 'hand';
+}
+const ZONES = ['head', 'neck', 'chest', 'waist', 'pelvis', 'upperarm', 'forearm', 'hand', 'thigh', 'calf', 'foot'];
+
+function prepareCharacters(base, anims, cloneFn) {
+  base.scene.updateMatrixWorld(true);
+  const skinned = [];
+  base.scene.traverse((o) => { if (o.isSkinnedMesh) skinned.push(o); });
+  if (!skinned.length) throw new Error('model nemá SkinnedMesh');
+  const body = skinned.reduce((a, b) => (b.geometry.attributes.position.count > a.geometry.attributes.position.count ? b : a));
+  const eyes = skinned.find((m) => m !== body && /eye/i.test(m.name + ' ' + (m.material && m.material.name)) && !/brow/i.test(m.name));
+  const brows = skinned.find((m) => m !== body && m !== eyes) || null;
+  const skel = body.skeleton;
+  const boneIndex = new Map(skel.bones.map((b, i) => [b.name, i]));
+  for (const n of CHAR_BONES) if (!boneIndex.has(n)) throw new Error('chybí kost ' + n);
+  for (const f of FINGERS) for (const s of ['l', 'r']) for (const k of ['01', '02', '03']) if (!boneIndex.has(`${f}_${k}_${s}`)) throw new Error('chybí prst ' + f);
+
+  // šablona kostry (jen kosti) se stejnou transformací jako původní „Armature“
+  let top = skel.bones[0];
+  while (top.parent && top.parent.isBone) top = top.parent;
+  const armature = top.parent;
+  const rig = new THREE.Group();
+  rig.name = 'rig';
+  armature.updateMatrixWorld(true);
+  armature.matrixWorld.decompose(rig.position, rig.quaternion, rig.scale);
+  rig.add(top.clone(true));
+
+  // vazebné (bind) polohy kostí ve světě modelu (osa Y nahoru, postava hledí na +Z, chodidla v y = 0)
+  const bindWorld = skel.boneInverses.map((m) => m.clone().invert());
+  const BP = (name) => new THREE.Vector3().setFromMatrixPosition(bindWorld[boneIndex.get(name)]);
+  const BQ = (name) => { const q = new THREE.Quaternion(); bindWorld[boneIndex.get(name)].decompose(_v1, q, _v2); return q; };
+
+  // tělo převedené do bind prostoru
+  const src = body.geometry;
+  const nV = src.attributes.position.count;
+  const P = new Float32Array(nV * 3), N = new Float32Array(nV * 3);
+  {
+    const bm = body.bindMatrix, nm = new THREE.Matrix3().getNormalMatrix(bm);
+    for (let i = 0; i < nV; i++) {
+      _v1.fromBufferAttribute(src.attributes.position, i).applyMatrix4(bm); _v1.toArray(P, i * 3);
+      _v1.fromBufferAttribute(src.attributes.normal, i).applyMatrix3(nm).normalize(); _v1.toArray(N, i * 3);
+    }
+  }
+  const SI = new Uint16Array(nV * 4), SW = new Float32Array(nV * 4);
+  for (let i = 0; i < nV; i++) for (let k = 0; k < 4; k++) {
+    SI[i * 4 + k] = src.attributes.skinIndex.getComponent(i, k);
+    SW[i * 4 + k] = src.attributes.skinWeight.getComponent(i, k);
+  }
+  const UV = new Float32Array(nV * 2);
+  for (let i = 0; i < nV; i++) { UV[i * 2] = src.attributes.uv.getX(i); UV[i * 2 + 1] = src.attributes.uv.getY(i); }
+  const index = src.index ? Array.from(src.index.array) : Array.from({ length: nV }, (_, i) => i);
+  const boneZone = skel.bones.map((b) => ZONES.indexOf(zoneOfBone(b.name)));
+  // zóna vrcholu = zóna s největší vahou
+  const vZone = new Uint8Array(nV);
+  const acc = new Float32Array(ZONES.length);
+  for (let i = 0; i < nV; i++) {
+    acc.fill(0);
+    for (let k = 0; k < 4; k++) acc[boneZone[SI[i * 4 + k]]] += SW[i * 4 + k];
+    let best = 0;
+    for (let z = 1; z < ZONES.length; z++) if (acc[z] > acc[best]) best = z;
+    vZone[i] = best;
+  }
+  // svaření vrcholů se shodnou polohou (UV švy) → stejné odsazení
+  const weld = new Uint32Array(nV);
+  {
+    const map = new Map();
+    for (let i = 0; i < nV; i++) {
+      const key = Math.round(P[i * 3] * 2e4) + ',' + Math.round(P[i * 3 + 1] * 2e4) + ',' + Math.round(P[i * 3 + 2] * 2e4);
+      let w = map.get(key);
+      if (w === undefined) { w = i; map.set(key, i); }
+      weld[i] = w;
+    }
+  }
+  // hlava: rozměry
+  const hb = new THREE.Box3();
+  for (let i = 0; i < nV; i++) if (ZONES[vZone[i]] === 'head') hb.expandByPoint(_v1.fromArray(P, i * 3));
+  const eyeBox = eyes ? new THREE.Box3().setFromBufferAttribute(eyes.geometry.attributes.position).applyMatrix4(eyes.bindMatrix) : null;
+  const L = {
+    pelvis: BP('pelvis'), spine1: BP('spine_01'), spine2: BP('spine_02'), spine3: BP('spine_03'), neck: BP('neck_01'), head: BP('Head'),
+    shL: BP('upperarm_l'), elL: BP('lowerarm_l'), wrL: BP('hand_l'), shR: BP('upperarm_r'), elR: BP('lowerarm_r'), wrR: BP('hand_r'),
+    hipL: BP('thigh_l'), kneeL: BP('calf_l'), ankL: BP('foot_l'), ballL: BP('ball_l'), hipR: BP('thigh_r'), kneeR: BP('calf_r'), ankR: BP('foot_r'), ballR: BP('ball_r'),
+    headTop: hb.max.y, headFront: hb.max.z, headBack: hb.min.z, headHalfW: Math.max(-hb.min.x, hb.max.x), chinY: hb.min.y,
+    eyeY: eyeBox ? (eyeBox.min.y + eyeBox.max.y) / 2 : hb.min.y + (hb.max.y - hb.min.y) * 0.55,
+    eyeZ: eyeBox ? eyeBox.max.z : hb.max.z - 0.035,
+    eyeX: eyeBox ? (eyeBox.max.x - eyeBox.min.x) / 4 + 0.0 : 0.032,
+  };
+  L.headC = new THREE.Vector3(0, (L.headTop + L.chinY) / 2 + 0.01, (L.headFront + L.headBack) / 2 - 0.01);
+  L.armLen = L.wrL.x - L.shL.x;
+  if (eyeBox) L.eyeX = (eyeBox.max.x + eyeBox.min.x) / 2 + (eyeBox.max.x - eyeBox.min.x) / 4;
+
+  // textura kůže: průměrná barva (lineární) pro přebarvení na odstín skinu
+  const skinMap = body.material.map || null;
+  const skinNormal = body.material.normalMap || null;
+  const skinRough = body.material.roughnessMap || body.material.metalnessMap || null;
+  let skinAvg = new THREE.Color(0.55, 0.3, 0.2);
+  try {
+    const img = skinMap && skinMap.image;
+    if (img && img.width) {
+      const c = makeCanvas(64, 64), g = c.getContext('2d', { willReadFrequently: true });
+      g.drawImage(img, 0, 0, 64, 64);
+      const d = g.getImageData(0, 0, 64, 64).data;
+      let r = 0, gg = 0, b = 0, n = 0;
+      for (let i = 0; i < d.length; i += 4) {
+        if (d[i] - d[i + 2] < 25) continue; // jen sytě pleťové pixely (bez šedých trenýrek)
+        r += d[i]; gg += d[i + 1]; b += d[i + 2]; n++;
+      }
+      if (n > 20) skinAvg = new THREE.Color().setRGB(r / n / 255, gg / n / 255, b / n / 255, THREE.SRGBColorSpace);
+    }
+  } catch { /* barva zůstane výchozí */ }
+
+  // animace: jen kosti, které model má; posun pánve přeškálovaný na výšku modelu
+  const animPelvis = anims.scene.getObjectByName('pelvis');
+  const modelPelvis = top.getObjectByName('pelvis');
+  const pScale = animPelvis && modelPelvis && animPelvis.position.length() > 1e-4 ? modelPelvis.position.length() / animPelvis.position.length() : 1;
+  const clips = {};
+  for (const [key, name] of Object.entries(CHAR_CLIPS)) {
+    const c0 = anims.animations.find((c) => c.name === name);
+    if (!c0) throw new Error('chybí animace ' + name);
+    const c = c0.clone();
+    c.tracks = c.tracks.filter((t) => {
+      const node = t.name.slice(0, t.name.lastIndexOf('.'));
+      if (!boneIndex.has(node) || node === 'root') return false;
+      if (t.name.endsWith('.scale')) return false;
+      if (t.name.endsWith('.position')) {
+        if (node !== 'pelvis') return false;
+        for (let i = 0; i < t.values.length; i++) t.values[i] *= pScale;
+      }
+      return true;
+    });
+    c.name = key;
+    clips[key] = c;
+  }
+
+  const data = {
+    rig, skel, boneIndex, bindWorld, BP, BQ, L, cloneFn,
+    body: { P, N, SI, SW, UV, index, vZone, weld, nV },
+    skinMap, skinNormal, skinRough, skinAvg,
+    eyes: eyes ? { geo: plainGeo(eyes.geometry), bind: eyes.bindMatrix.clone(), map: eyes.material.map || null } : null,
+    brows: brows ? { geo: plainGeo(brows.geometry), bind: brows.bindMatrix.clone(), map: brows.material.map || null } : null,
+    clips, clipInfo: {}, handFrames: {},
+  };
+  // rámce rukou: osa prstů a normála dlaně v lokálním prostoru kosti ruky
+  for (const s of ['l', 'r']) {
+    const hq = BQ('hand_' + s).invert();
+    const fing = BP('middle_01_' + s).sub(BP('hand_' + s)).normalize().applyQuaternion(hq);
+    const palm = new THREE.Vector3(0, -1, 0).applyQuaternion(hq); // v T-póze dlaně dolů
+    palm.addScaledVector(fing, -palm.dot(fing)).normalize();
+    data.handFrames[s] = { fing, palm, side: new THREE.Vector3().crossVectors(fing, palm) };
+  }
+  analyzeClips(data);
+  return data;
+}
+
+// Rychlost chodidla a fáze kroku pro každou smyčku (aby nohy neklouzaly a smyčky šly v rytmu).
+function analyzeClips(D) {
+  const rig = D.rig.clone(true);
+  const mixer = new THREE.AnimationMixer(rig);
+  const foot = rig.getObjectByName('foot_l');
+  for (const key of ['walk', 'jog', 'sprint', 'cwalk', 'idle', 'cidle']) {
+    const clip = D.clips[key];
+    const act = mixer.clipAction(clip);
+    act.play();
+    const n = 48, dur = clip.duration;
+    const ys = [], zs = [];
+    for (let i = 0; i <= n; i++) {
+      act.time = (i / n) * dur;
+      mixer.update(0);
+      rig.updateMatrixWorld(true);
+      foot.getWorldPosition(_v1);
+      ys.push(_v1.y); zs.push(_v1.z);
+    }
+    act.stop();
+    const minY = Math.min(...ys);
+    let vs = 0, cnt = 0, fwd = 0, best = -1e9;
+    for (let i = 0; i < n; i++) {
+      if (ys[i] < minY + 0.03 && ys[i + 1] < minY + 0.03) { vs += Math.abs(zs[i + 1] - zs[i]) / (dur / n); cnt++; }
+      if (zs[i] > best) { best = zs[i]; fwd = i / n; }
+    }
+    const speed = cnt ? vs / cnt : 1;
+    D.clipInfo[key] = { dur, speed, stride: speed * dur, offset: fwd };
+  }
+  mixer.uncacheRoot(rig);
+}
+
+// ------------------------------------------------------------------ stavebnice skinovaných geometrií
+function rigidSkin(geo, bi) {
+  const n = geo.attributes.position.count;
+  const si = new Uint16Array(n * 4), sw = new Float32Array(n * 4);
+  for (let i = 0; i < n; i++) { si[i * 4] = bi; sw[i * 4] = 1; }
+  geo.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(si, 4));
+  geo.setAttribute('skinWeight', new THREE.Float32BufferAttribute(sw, 4));
+  return geo;
+}
+
+// Atribut jako prostý (neprokládaný, nenormalizovaný) BufferAttribute.
+function plainAttr(a, Type = Float32Array) {
+  const n = a.count, sz = a.itemSize, out = new Type(n * sz);
+  const get = [a.getX, a.getY, a.getZ, a.getW];
+  for (let i = 0; i < n; i++) for (let k = 0; k < sz; k++) out[i * sz + k] = get[k].call(a, i);
+  return new THREE.BufferAttribute(out, sz);
+}
+function plainGeo(src) {
+  const g = new THREE.BufferGeometry();
+  for (const [k, a] of Object.entries(src.attributes)) g.setAttribute(k, plainAttr(a, k === 'skinIndex' ? Uint16Array : Float32Array));
+  if (src.index) g.setIndex(plainAttr(src.index, Uint32Array));
+  return g;
+}
+function copyAttr(dst, attr, offset, sz) {
+  if (!attr.isInterleavedBufferAttribute && !attr.normalized && attr.itemSize === sz) {
+    dst.set(attr.array.subarray(0, attr.count * sz), offset * sz);
+    return;
+  }
+  const get = [attr.getX, attr.getY, attr.getZ, attr.getW];
+  for (let i = 0; i < attr.count; i++) for (let k = 0; k < sz; k++) dst[(offset + i) * sz + k] = k < attr.itemSize ? get[k].call(attr, i) : 0;
+}
+
+function mergeSkinned(list) {
+  let nv = 0, ni = 0;
+  const vc = list.some((g) => g.attributes.color);
+  for (const g of list) { nv += g.attributes.position.count; ni += g.index ? g.index.count : g.attributes.position.count; }
+  const pos = new Float32Array(nv * 3), nor = new Float32Array(nv * 3), uv = new Float32Array(nv * 2);
+  const si = new Uint16Array(nv * 4), sw = new Float32Array(nv * 4);
+  const col = vc ? new Float32Array(nv * 3).fill(1) : null;
+  const idx = nv > 65535 ? new Uint32Array(ni) : new Uint16Array(ni);
+  let vo = 0, io = 0;
+  for (const g of list) {
+    const n = g.attributes.position.count;
+    if (!g.attributes.normal) g.computeVertexNormals();
+    copyAttr(pos, g.attributes.position, vo, 3);
+    copyAttr(nor, g.attributes.normal, vo, 3);
+    if (g.attributes.uv) copyAttr(uv, g.attributes.uv, vo, 2);
+    copyAttr(si, g.attributes.skinIndex, vo, 4);
+    copyAttr(sw, g.attributes.skinWeight, vo, 4);
+    if (col && g.attributes.color) {
+      const c = g.attributes.color;
+      for (let i = 0; i < n; i++) for (let k = 0; k < 3; k++) col[(vo + i) * 3 + k] = k < c.itemSize ? c.array[i * c.itemSize + k] : 1;
+    }
+    if (g.index) { const a = g.index.array; for (let i = 0; i < a.length; i++) idx[io + i] = a[i] + vo; io += a.length; }
+    else { for (let i = 0; i < n; i++) idx[io + i] = vo + i; io += n; }
+    vo += n;
+  }
+  const out = new THREE.BufferGeometry();
+  out.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  out.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+  out.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  out.setAttribute('skinIndex', new THREE.BufferAttribute(si, 4));
+  out.setAttribute('skinWeight', new THREE.BufferAttribute(sw, 4));
+  if (col) out.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  out.setIndex(new THREE.BufferAttribute(idx, 1));
+  return out;
+}
+
+class CharKit {
+  constructor(D, lite) { this.D = D; this.lite = lite; this.parts = new Map(); }
+  bi(name) { return this.D.boneIndex.get(name); }
+  add(key, spec, geo) {
+    let p = this.parts.get(key);
+    if (!p) { p = { spec, list: [] }; this.parts.set(key, p); }
+    p.list.push(geo);
+    return geo;
+  }
+  // tuhý doplněk – geometrie v bind prostoru, přiřazená celá jedné kosti
+  rigid(key, spec, geo, bone, pos = null, rot = null, scale = null) {
+    if (geo.index === null && !geo.attributes.normal) geo.computeVertexNormals();
+    const g = geo.clone();
+    if (scale) g.scale(scale[0], scale[1], scale[2]);
+    if (rot) g.applyQuaternion(new THREE.Quaternion().setFromEuler(new THREE.Euler(rot[0], rot[1], rot[2], rot[3] || 'XYZ')));
+    if (pos) g.translate(pos[0], pos[1], pos[2]);
+    if (g.attributes.color && !spec.vc) g.deleteAttribute('color');
+    for (const k of Object.keys(g.attributes)) if (!['position', 'normal', 'uv', 'color'].includes(k)) g.deleteAttribute(k);
+    return this.add(key, spec, rigidSkin(g, this.bi(bone)));
+  }
+}
+
+// --- tělo rozdělené na „látky“ podle zón
+// cost(zone, c /*těžiště trojúhelníku*/, L) → [klíč, odsazení] ; mats: klíč → spec
+// deform(i, p, n, zone, L, out) → posun vrcholu (volitelné)
+function sewBody(kit, cost, mats, deform = null) {
+  const D = kit.D, B = D.body, L = D.L;
+  const { P, N, SI, SW, UV, index, vZone, weld, nV } = B;
+  const nT = index.length / 3;
+  const triKey = new Array(nT), push = new Float32Array(nV);
+  const c = new THREE.Vector3();
+  const zacc = new Float32Array(ZONES.length);
+  for (let t = 0; t < nT; t++) {
+    const a = index[t * 3], b = index[t * 3 + 1], d = index[t * 3 + 2];
+    c.set((P[a * 3] + P[b * 3] + P[d * 3]) / 3, (P[a * 3 + 1] + P[b * 3 + 1] + P[d * 3 + 1]) / 3, (P[a * 3 + 2] + P[b * 3 + 2] + P[d * 3 + 2]) / 3);
+    zacc.fill(0);
+    zacc[vZone[a]]++; zacc[vZone[b]]++; zacc[vZone[d]]++;
+    let z = 0;
+    for (let k = 1; k < ZONES.length; k++) if (zacc[k] > zacc[z]) z = k;
+    const [key, off] = cost(ZONES[z], c, L);
+    triKey[t] = key;
+    for (const v of [a, b, d]) { const w = weld[v]; if (off > push[w]) push[w] = off; }
+  }
+  // výsledné polohy
+  const out = new Float32Array(nV * 3);
+  const moved = new Uint8Array(nV);
+  const p = new THREE.Vector3(), n = new THREE.Vector3(), dv = new THREE.Vector3();
+  for (let i = 0; i < nV; i++) {
+    p.fromArray(P, i * 3); n.fromArray(N, i * 3);
+    const w = weld[i];
+    p.addScaledVector(n, push[w]);
+    if (deform) {
+      dv.set(0, 0, 0); deform(i, p, n, ZONES[vZone[i]], L, dv); p.add(dv);
+      if (dv.lengthSq() > 1e-7) moved[w] = 1;
+    }
+    p.toArray(out, i * 3);
+  }
+  // normály přepočítat jen tam, kde se tvar změnil (čenich, uši, kopyta) – přes svařené vrcholy, bez švů
+  let NN = N;
+  if (moved.some((x) => x)) {
+    const accN = new Float32Array(nV * 3);
+    const e1 = new THREE.Vector3(), e2 = new THREE.Vector3(), pa = new THREE.Vector3();
+    for (let t = 0; t < nT; t++) {
+      const a = index[t * 3], b = index[t * 3 + 1], d = index[t * 3 + 2];
+      if (!moved[weld[a]] && !moved[weld[b]] && !moved[weld[d]]) continue;
+      pa.fromArray(out, a * 3);
+      e1.fromArray(out, b * 3).sub(pa); e2.fromArray(out, d * 3).sub(pa);
+      e1.cross(e2);
+      for (const v of [a, b, d]) { const w = weld[v] * 3; accN[w] += e1.x; accN[w + 1] += e1.y; accN[w + 2] += e1.z; }
+    }
+    NN = N.slice();
+    for (let i = 0; i < nV; i++) {
+      const w = weld[i];
+      if (!moved[w]) continue;
+      n.fromArray(accN, w * 3);
+      if (n.lengthSq() < 1e-14) continue;
+      n.normalize().toArray(NN, i * 3);
+    }
+  }
+  // rozdělení do geometrií podle klíče
+  const buckets = new Map();
+  for (let t = 0; t < nT; t++) {
+    const key = triKey[t];
+    if (key === null) continue;
+    let bk = buckets.get(key);
+    if (!bk) { bk = { map: new Map(), verts: [], idx: [] }; buckets.set(key, bk); }
+    for (let k = 0; k < 3; k++) {
+      const v = index[t * 3 + k];
+      let li = bk.map.get(v);
+      if (li === undefined) { li = bk.verts.length; bk.verts.push(v); bk.map.set(v, li); }
+      bk.idx.push(li);
+    }
+  }
+  for (const [key, bk] of buckets) {
+    const spec = mats[key];
+    if (!spec) continue;
+    const n2 = bk.verts.length;
+    const pos = new Float32Array(n2 * 3), nor = new Float32Array(n2 * 3), uv = new Float32Array(n2 * 2);
+    const si = new Uint16Array(n2 * 4), sw = new Float32Array(n2 * 4);
+    const ownUV = !!spec.skinTex || !!spec.origUV;
+    for (let j = 0; j < n2; j++) {
+      const v = bk.verts[j];
+      for (let k = 0; k < 3; k++) { pos[j * 3 + k] = out[v * 3 + k]; nor[j * 3 + k] = NN[v * 3 + k]; }
+      if (ownUV) { uv[j * 2] = UV[v * 2]; uv[j * 2 + 1] = UV[v * 2 + 1]; }
+      else {
+        // „metrové“ UV: u kolem těla, v podél výšky (svislé pruhy/vzory bez švů)
+        const x = P[v * 3], y = P[v * 3 + 1], z = P[v * 3 + 2];
+        const arm = Math.abs(x) > L.shL.x + 0.02 && y > L.spine3.y - 0.05;
+        uv[j * 2] = arm ? (y + z) : (x + z);
+        uv[j * 2 + 1] = arm ? Math.abs(x) : y;
+      }
+      for (let k = 0; k < 4; k++) { si[j * 4 + k] = SI[v * 4 + k]; sw[j * 4 + k] = SW[v * 4 + k]; }
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    g.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+    g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+    g.setAttribute('skinIndex', new THREE.BufferAttribute(si, 4));
+    g.setAttribute('skinWeight', new THREE.BufferAttribute(sw, 4));
+    g.setIndex(n2 > 65535 ? new THREE.Uint32BufferAttribute(bk.idx, 1) : new THREE.Uint16BufferAttribute(bk.idx, 1));
+    kit.add(key, spec, g);
+  }
+  return out;
+}
+
+// Chomáče srsti zakořeněné ve vrcholech těla (přebírají jejich váhy kostí → ohýbají se s tělem).
+function skinTufts(kit, key, spec, count, seed, pick, o = {}) {
+  const D = kit.D, B = D.body;
+  const rnd = rng(seed);
+  const radial = kit.lite ? 3 : 5, hs = kit.lite ? 1 : 2;
+  const cands = [];
+  for (let i = 0; i < B.nV; i++) if (B.weld[i] === i && pick(ZONES[B.vZone[i]], B.P[i * 3], B.P[i * 3 + 1], B.P[i * 3 + 2])) cands.push(i);
+  if (!cands.length) return;
+  const base = new THREE.ConeGeometry(1, 1, radial, hs, true);
+  base.translate(0, 0.5, 0);
+  const list = [];
+  const q = new THREE.Quaternion(), m = new THREE.Matrix4(), dir = new THREE.Vector3(), nn = new THREE.Vector3(), pp = new THREE.Vector3();
+  const pushOf = o.push || (() => 0);
+  for (let s = 0; s < count; s++) {
+    const v = cands[Math.floor(rnd() * cands.length)];
+    nn.fromArray(B.N, v * 3);
+    const zone = ZONES[B.vZone[v]];
+    pp.fromArray(B.P, v * 3).addScaledVector(nn, pushOf(zone) * 0.8);
+    const Lr = (o.L || [0.05, 0.09]), Rr = (o.R || [0.02, 0.03]);
+    const len = Lr[0] + rnd() * (Lr[1] - Lr[0]), rad = Rr[0] + rnd() * (Rr[1] - Rr[0]);
+    dir.copy(nn).multiplyScalar(o.out ?? 1).add(_v1.set((rnd() - 0.5) * 0.5, -(o.down ?? 1.2), (rnd() - 0.5) * 0.5)).normalize();
+    const g = base.clone();
+    const pos = g.attributes.position;
+    const ts = new Float32Array(pos.count);
+    for (let i = 0; i < pos.count; i++) ts[i] = pos.getY(i);
+    q.setFromUnitVectors(_Y, dir);
+    m.compose(pp, q, _v2.set(rad, len, rad));
+    g.applyMatrix4(m);
+    const col = new Float32Array(pos.count * 3);
+    const jit = 0.75 + rnd() * 0.4;
+    for (let i = 0; i < pos.count; i++) {
+      const t = ts[i];
+      pos.setY(i, pos.getY(i) - (o.droop ?? 0.35) * len * t * t);
+      const cc = jit * (0.55 + 0.6 * t);
+      col[i * 3] = col[i * 3 + 1] = col[i * 3 + 2] = cc;
+    }
+    g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    g.computeVertexNormals();
+    const si = new Uint16Array(pos.count * 4), sw = new Float32Array(pos.count * 4);
+    for (let i = 0; i < pos.count; i++) for (let k = 0; k < 4; k++) { si[i * 4 + k] = B.SI[v * 4 + k]; sw[i * 4 + k] = B.SW[v * 4 + k]; }
+    g.setAttribute('skinIndex', new THREE.BufferAttribute(si, 4));
+    g.setAttribute('skinWeight', new THREE.BufferAttribute(sw, 4));
+    list.push(g);
+  }
+  base.dispose();
+  kit.add(key, spec, mergeSkinned(list));
+  for (const g of list) g.dispose();
+}
+
+// Sukně / šos kabátu: rotační plocha od pasu dolů, váhy plynule z pánve na stehna.
+function skirtGeo(D, o) {
+  const L = D.L, B = D.body;
+  const seg = o.seg, rows = o.rows;
+  const y0 = o.top, y1 = o.hem;
+  // poloměr těla v dané výšce a směru (z vrcholů trupu a stehen)
+  const rad = (y, a) => {
+    let best = 0.05;
+    const sx = Math.sin(a), cz = Math.cos(a);
+    for (let i = 0; i < B.nV; i++) {
+      const vy = B.P[i * 3 + 1];
+      if (Math.abs(vy - y) > 0.03) continue;
+      const z = ZONES[B.vZone[i]];
+      if (z !== 'pelvis' && z !== 'waist' && z !== 'thigh' && z !== 'chest') continue;
+      const vx = B.P[i * 3], vz = B.P[i * 3 + 2] - o.cz;
+      const d = vx * sx + vz * cz;
+      const perp = Math.abs(vx * cz - vz * sx);
+      if (perp < 0.05 && d > best) best = d;
+    }
+    return best;
+  };
+  const pos = [], uv = [], si = [], sw = [], idx = [];
+  const bp = D.boneIndex.get('pelvis'), btl = D.boneIndex.get('thigh_l'), btr = D.boneIndex.get('thigh_r'), bs = D.boneIndex.get('spine_01');
+  const radTop = [], radHem = [];
+  for (let j = 0; j <= seg; j++) {
+    const a = (j / seg) * TAU;
+    radTop.push(rad(y0, a) + o.pad);
+    radHem.push(Math.max(rad(Math.max(y1 + 0.02, L.kneeL.y + 0.05), a), rad(y0 - 0.12, a)) + o.pad + o.flare);
+  }
+  for (let r = 0; r <= rows; r++) {
+    const t = r / rows;
+    for (let j = 0; j <= seg; j++) {
+      const a = (j / seg) * TAU;
+      const sx = Math.sin(a), cz = Math.cos(a);
+      let R = radTop[j] + (radHem[j] - radTop[j]) * Math.pow(t, o.curve ?? 0.8);
+      let y = y0 + (y1 - y0) * t;
+      if (o.hemFn && r === rows) y += o.hemFn(j, a);
+      if (o.rag && r === rows) y -= o.rag * ((j * 7919) % 5) / 5;
+      pos.push(sx * R, y, cz * R + o.cz);
+      uv.push((j / seg) * 2.2, y);
+      // váhy: nahoře pánev (a pás), dole stehno podle strany
+      const side = Math.max(0, Math.min(1, 0.5 + sx * 0.9)); // +x = levá strana postavy
+      const wl = side, wr = 1 - side;
+      const legW = sstep(0.05, 1, t) * 0.75;
+      const top = t < 0.15 ? (0.15 - t) / 0.15 * 0.5 : 0;
+      si.push(bp, btl, btr, bs);
+      sw.push(Math.max(0, 1 - legW - top), legW * wl, legW * wr, top);
+    }
+  }
+  for (let r = 0; r < rows; r++) for (let j = 0; j < seg; j++) {
+    const a = r * (seg + 1) + j, b = a + seg + 1;
+    idx.push(a, b, a + 1, b, b + 1, a + 1);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(si, 4));
+  g.setAttribute('skinWeight', new THREE.Float32BufferAttribute(sw, 4));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  return { geo: g, hemR: radHem, seg };
+}
+
+// Prsten (manžeta, lem) kolem končetiny – v bind prostoru, osa = směr.
+function ringAround(center, axis, r, tube, seg, rs = 6) {
+  const g = new THREE.TorusGeometry(r, tube, rs, seg);
+  g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), axis.clone().normalize()));
+  g.translate(center.x, center.y, center.z);
+  return g;
+}
+
+// průměrný poloměr končetiny kolem osy v daném bodě (z vrcholů těla)
+function limbRadius(D, center, axis, zoneSet, slab = 0.02) {
+  const B = D.body;
+  const ax = axis.clone().normalize();
+  const sel = [];
+  const c = new THREE.Vector3();
+  for (let i = 0; i < B.nV; i++) {
+    if (!zoneSet.includes(ZONES[B.vZone[i]])) continue;
+    if (Math.abs(center.x) > 0.05 && B.P[i * 3] * center.x < 0) continue; // jen končetina na stejné straně
+    _v1.fromArray(B.P, i * 3).sub(center);
+    const along = _v1.dot(ax);
+    if (Math.abs(along) > slab) continue;
+    if (_v1.addScaledVector(ax, -along).length() > 0.13) continue;
+    sel.push(i);
+    c.add(_v1.fromArray(B.P, i * 3).addScaledVector(ax, -along));
+  }
+  if (!sel.length) return { avg: 0.05, max: 0.06, c: center.clone() };
+  c.multiplyScalar(1 / sel.length);
+  let sum = 0, mx = 0;
+  for (const i of sel) {
+    _v1.fromArray(B.P, i * 3).sub(c);
+    const d = _v1.addScaledVector(ax, -_v1.dot(ax)).length();
+    sum += d; if (d > mx) mx = d;
+  }
+  return { avg: sum / sel.length, max: mx, c };
+}
+
+// --- pomocné míry těla (bind prostor)
+function torsoFront(D, y, sideX = 0, back = false) {
+  const B = D.body;
+  let best = back ? 1 : -1;
+  for (let i = 0; i < B.nV; i++) {
+    const z = ZONES[B.vZone[i]];
+    if (z !== 'chest' && z !== 'waist' && z !== 'pelvis' && z !== 'neck') continue;
+    if (Math.abs(B.P[i * 3 + 1] - y) > 0.02 || Math.abs(B.P[i * 3] - sideX) > 0.03) continue;
+    const vz = B.P[i * 3 + 2];
+    if (back ? vz < best : vz > best) best = vz;
+  }
+  return Math.abs(best) === 1 ? (back ? -0.12 : 0.12) : best;
+}
+
+function colorGeo(geo, hex) {
+  const c = new THREE.Color(hex);
+  const n = geo.attributes.position.count;
+  const a = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) { a[i * 3] = c.r; a[i * 3 + 1] = c.g; a[i * 3 + 2] = c.b; }
+  geo.setAttribute('color', new THREE.BufferAttribute(a, 3));
+  return geo;
+}
+
+// Lem (kožešina, poleva) podél spodního okraje sukně – váhy převzaté z posledního řádku sukně.
+function hemTube(skirt, radius, out, rs = 6) {
+  const g = skirt.geo, seg = skirt.seg;
+  const pos = g.attributes.position, si = g.attributes.skinIndex, sw = g.attributes.skinWeight;
+  const rows = pos.count / (seg + 1) - 1;
+  const P2 = [], S2 = [], W2 = [], UV2 = [], IDX = [];
+  const c = new THREE.Vector3(), rad = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
+  for (let j = 0; j <= seg; j++) {
+    const vi = rows * (seg + 1) + j;
+    c.fromBufferAttribute(pos, vi);
+    rad.set(c.x, 0, c.z).normalize();
+    for (let k = 0; k <= rs; k++) {
+      const a = (k / rs) * TAU;
+      const ox = Math.cos(a) * radius, oy = Math.sin(a) * radius;
+      P2.push(c.x + rad.x * (ox + out), c.y + oy, c.z + rad.z * (ox + out));
+      UV2.push(j / seg * 3, k / rs * 0.1);
+      for (let q = 0; q < 4; q++) { S2.push(si.getComponent(vi, q)); W2.push(sw.getComponent(vi, q)); }
+    }
+  }
+  for (let j = 0; j < seg; j++) for (let k = 0; k < rs; k++) {
+    const a = j * (rs + 1) + k, b = a + rs + 1;
+    IDX.push(a, a + 1, b, b, a + 1, b + 1);
+  }
+  const t = new THREE.BufferGeometry();
+  t.setAttribute('position', new THREE.Float32BufferAttribute(P2, 3));
+  t.setAttribute('uv', new THREE.Float32BufferAttribute(UV2, 2));
+  t.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(S2, 4));
+  t.setAttribute('skinWeight', new THREE.Float32BufferAttribute(W2, 4));
+  t.setIndex(IDX);
+  t.computeVertexNormals();
+  void up;
+  return t;
+}
+
+const ELF_HAIR_C = { classic: '#6b3a1a', ginger: '#5a2e10', frost: '#eef6ff', reindeer: '#4a2a12', santa: '#f2f2f2' };
+const IRIS = { classic: '#2f7a3a', ginger: '#5a3214', frost: '#3a8ad8', reindeer: '#5a3214', santa: '#3a6a9a' };
+
+function dressElf(kit, skin) {
+  const D = kit.D, L = D.L, lite = kit.lite;
+  const santa = skin.hat === 'santa', icing = !!skin.icing, hood = skin.hat === 'antlers';
+  const hairC = ELF_HAIR_C[skin.id] || '#6b3a1a';
+  const icingC = '#fbf7f0';
+  const beltY = (L.pelvis.y + L.spine1.y) / 2 + 0.035;
+  const bootTop = L.kneeL.y - 0.13;
+  const cuffT = 0.84;
+  const M = {
+    skin: { skinTex: skin.skin },
+    cloth: { ...clothS('#ffffff', lite, [10, 10]), vc: true, sheen: 0.45, sheenC: '#ffffff', sheenR: 0.6, side: true },
+    leather: { ...leatherS('#ffffff'), vc: true },
+    tights: santa ? { ...velvetS(skin.main), side: false } : icing ? { skinTex: skin.skin } : { color: 0xffffff, r: 0.85, tex: `stripe:${skin.sec}:${skin.trim}`, nrm: 'knit', ns: 0.6, rep: [12, 12] },
+    trim: icing ? { color: icingC, r: 0.4 } : trimFurS(skin.trim),
+    hair: { color: hairC, r: 0.75, nrm: 'fur', ns: 0.7, rep: [14, 14], sheen: 0.5, sheenC: hexLerp(hairC, '#ffffff', 0.5) },
+    beard: { ...trimFurS('#ffffff'), rep: [14, 14] },
+    gold: { color: 0xe3b24a, r: 0.3, mt: 0.85, env: 1 },
+    hard: { color: 0xffffff, r: 0.55, vc: true, nrm: 'leather', ns: 0.4, rep: [8, 8] },
+  };
+  const mainC = skin.main, secC = skin.sec;
+  const gloveC = santa ? '#ffffff' : skin.sec;
+  const scalp = (c) => (c.y > L.eyeY + 0.042) || (c.z < L.headC.z - 0.025 && c.y > L.eyeY - 0.075);
+  const beardZone = (c) => c.y < L.eyeY - 0.062 && c.z > L.headC.z + 0.005;
+  const cost = (zone, c) => {
+    const ax = Math.abs(c.x);
+    switch (zone) {
+      case 'head':
+        if (hood && scalp(c)) return ['hood', 0.014];
+        if (skin.beard && beardZone(c)) return ['beardS', 0.02];
+        if (!icing && scalp(c)) return ['hairS', 0.005];
+        return ['skin', 0];
+      case 'neck':
+        if (hood && c.z < L.neck.z - 0.02) return ['hood', 0.016];
+        if (skin.beard && c.z > L.neck.z + 0.02 && c.y > L.neck.y + 0.02) return ['beardS', 0.02];
+        return c.y < L.neck.y - 0.005 ? ['tunic', 0.012] : ['skin', 0];
+      case 'chest': return ['tunic', 0.013];
+      case 'waist': case 'pelvis':
+        if (Math.abs(c.y - beltY) < 0.032) return ['belt', 0.024];
+        if (c.y > beltY) return ['tunic', 0.015];
+        return ['tights', 0.004];
+      case 'upperarm': return ['tunic', 0.011];
+      case 'forearm': return (ax - L.elL.x) / (L.wrL.x - L.elL.x) < cuffT ? ['tunic', 0.01] : ['glove', 0.006];
+      case 'hand': return ['glove', 0.004];
+      case 'thigh': return ['tights', 0.004];
+      case 'calf': return c.y > bootTop ? ['tights', 0.004] : ['boot', 0.013];
+      case 'foot': return ['boot', 0.013];
+    }
+    return ['skin', 0];
+  };
+  // zóny → materiály (barvy vrcholů se nastaví dodatečně)
+  const parts = new Map();
+  const sub = {
+    add: (key, spec, geo) => { parts.set(key, { spec, geo }); return geo; },
+    D, lite,
+  };
+  // uši: horní okraj boltce vytáhnout do špičky
+  const deform = (i, p, n, zone, Lm, out) => {
+    if (zone !== 'head') return;
+    const ax = Math.abs(p.x);
+    if (ax < 0.066 || p.z < Lm.headC.z - 0.045 || p.z > Lm.headC.z + 0.035) return;
+    const k = sstep(Lm.eyeY - 0.045, Lm.eyeY + 0.02, p.y) * sstep(0.066, 0.082, ax) * (1 - sstep(Lm.eyeY + 0.025, Lm.eyeY + 0.05, p.y));
+    if (k <= 0) return;
+    out.set(Math.sign(p.x) * 0.028 * k, 0.05 * k * k, -0.04 * k * k);
+  };
+  sewBody(sub, cost, {
+    skin: M.skin, hood: 1, beardS: 1, hairS: 1, tunic: 1, belt: 1, tights: icing ? M.skin : 1, glove: icing ? M.skin : 1, boot: 1,
+  }, deform);
+  for (const [key, { geo }] of parts) {
+    switch (key) {
+      case 'skin': kit.add('skin', M.skin, geo); break;
+      case 'hood': kit.add('cloth', M.cloth, colorGeo(geo, mainC)); break;
+      case 'beardS': kit.add('beard', M.beard, geo); break;
+      case 'hairS': kit.add('hair', M.hair, geo); break;
+      case 'tunic': kit.add('cloth', M.cloth, colorGeo(geo, mainC)); break;
+      case 'belt': kit.add('leather', M.leather, colorGeo(geo, santa ? '#111111' : '#2a1d14')); break;
+      case 'tights': kit.add(icing ? 'skin' : 'tights', M.tights, geo); break;
+      case 'glove': if (icing) kit.add('skin', M.skin, geo); else kit.add('leather', M.leather, colorGeo(geo, gloveC)); break;
+      case 'boot': kit.add('leather', M.leather, colorGeo(geo, skin.boots)); break;
+    }
+  }
+  // šos tuniky s cípy
+  const sk = skirtGeo(D, { top: beltY - 0.03, hem: L.hipL.y - 0.2, seg: lite ? 16 : 24, rows: lite ? 3 : 5, pad: 0.02, flare: 0.05, cz: L.pelvis.z + 0.01, curve: 0.9,
+    hemFn: (j) => (j % 2 === 0 ? -0.055 : 0) });
+  kit.add('cloth', M.cloth, colorGeo(sk.geo, mainC));
+  kit.add('trim', M.trim, hemTube(sk, icing ? 0.007 : 0.014, 0.006, lite ? 4 : 6));
+  // manžety rukávů, lemy bot
+  for (const s of [-1, 1]) {
+    const sh = s > 0 ? L.shL : L.shR, el = s > 0 ? L.elL : L.elR, wr = s > 0 ? L.wrL : L.wrR;
+    const cuffC = new THREE.Vector3().lerpVectors(el, wr, cuffT);
+    const r = limbRadius(D, cuffC, new THREE.Vector3(1, 0, 0), ['forearm', 'hand']);
+    kit.rigid('trim', M.trim, ringAround(r.c, new THREE.Vector3(1, 0, 0), (r.avg + r.max) / 2 + 0.012, icing ? 0.007 : 0.015, lite ? 12 : 18), s > 0 ? 'lowerarm_l' : 'lowerarm_r');
+    void sh;
+    const knee = s > 0 ? L.kneeL : L.kneeR, ank = s > 0 ? L.ankL : L.ankR;
+    const bc = new THREE.Vector3().lerpVectors(knee, ank, (knee.y - bootTop) / (knee.y - ank.y));
+    const br = limbRadius(D, bc, new THREE.Vector3(0, 1, 0), ['calf'], 0.015);
+    kit.rigid('trim', M.trim, ringAround(br.c, new THREE.Vector3(0, 1, 0), (br.avg + br.max) / 2 + 0.016, icing ? 0.007 : 0.018, lite ? 12 : 18), s > 0 ? 'calf_l' : 'calf_r');
+    // zatočená špička boty + rolnička
+    const ball = s > 0 ? L.ballL : L.ballR;
+    const toe = taperTube([[0, 0.012, -0.01], [0, 0.03, 0.05], [0, 0.07, 0.075], [0, 0.09, 0.055]], 0.03, 0.008, lite ? 6 : 10, lite ? 5 : 7);
+    kit.rigid('leather', M.leather, colorGeo(toe, skin.boots), s > 0 ? 'ball_l' : 'ball_r', [ball.x, ball.y, ball.z + 0.06]);
+    kit.rigid('gold', M.gold, bellGeo(0.75), s > 0 ? 'ball_l' : 'ball_r', [ball.x, ball.y + 0.085, ball.z + 0.115], [-0.3, 0, 0]);
+  }
+  // opasek: přezka, knoflíky, límec
+  const bz = torsoFront(D, beltY) + 0.024;
+  kit.rigid('gold', M.gold, extG([[-0.03, -0.028], [0.03, -0.028], [0.03, 0.028], [-0.03, 0.028]], 0.01, 0.003), 'pelvis', [0, beltY, bz + 0.004], [0, Math.PI / 2, 0]);
+  kit.rigid('leather', M.leather, colorGeo(boxG(0.036, 0.03, 0.006), santa ? '#111111' : '#2a1d14'), 'pelvis', [0, beltY, bz + 0.009]);
+  for (const y of [L.spine2.y + 0.0, L.spine2.y + 0.09, L.spine3.y + 0.06]) {
+    const z = torsoFront(D, y) + 0.013;
+    kit.rigid(icing ? 'trim' : 'gold', icing ? M.trim : M.gold, new THREE.SphereGeometry(0.011, 8, 6), y > L.spine3.y ? 'spine_03' : 'spine_02', [0, y, z + 0.004]);
+  }
+  if (icing) {
+    // cik-cak poleva na hrudi
+    const pts = [];
+    const y0 = L.spine3.y - 0.02;
+    for (let i = 0; i <= 10; i++) {
+      const x = -0.12 + i * 0.024, y = y0 + (i % 2 ? 0.02 : -0.02);
+      pts.push([x, y, torsoFront(D, y, x) + 0.016]);
+    }
+    kit.rigid('trim', M.trim, taperTube(pts, 0.005, 0.005, lite ? 20 : 40, 3), 'spine_03');
+  }
+  // límec z cípů
+  const nk = limbRadius(D, new THREE.Vector3(0, L.neck.y - 0.005, L.neck.z), new THREE.Vector3(0, 1, 0.15), ['neck', 'chest'], 0.012);
+  const collarPt = new THREE.ConeGeometry(0.03, 0.08, lite ? 4 : 6);
+  collarPt.rotateX(Math.PI); collarPt.scale(1, 1, 0.3);
+  for (let i = 0; i < 8; i++) {
+    const a = ((i + 0.5) / 8) * TAU;
+    const R = nk.avg + 0.026;
+    const g = collarPt.clone();
+    g.translate(0, -0.03, 0);
+    g.rotateX(1.05);
+    g.rotateY(a);
+    kit.rigid('cloth', M.cloth, colorGeo(g, secC), 'spine_03', [nk.c.x + Math.sin(a) * R, L.neck.y - 0.012, nk.c.z + Math.cos(a) * R]);
+  }
+  // hlava: oči, obočí, nos, čepice
+  addFace(kit, skin, { iris: IRIS[skin.id] || '#2f7a3a', brow: icing ? icingC : (skin.beard ? '#f2f2f2' : hairC) });
+  const top = L.headTop, hz = L.headC.z - 0.008;
+  if (skin.hat === 'pointy' || santa) {
+    const hatC = santa ? '#c8102e' : secC;
+    const cone = santa ? bentCone(0.104, 0.3, 0.17, 0.12, lite ? 10 : 16, lite ? 4 : 10) : bentCone(0.1, 0.36, 0.17, 0.05, lite ? 10 : 16, lite ? 4 : 10);
+    cone.rotateY(Math.PI);
+    const h = santa ? 0.3 : 0.36;
+    const baseY = top - 0.045;
+    kit.rigid('cloth', M.cloth, colorGeo(cone, hatC), 'Head', [0, baseY + h / 2, hz - 0.01], [-0.12, 0, 0]);
+    kit.rigid('trim', icing ? M.trim : trimFurS('#ffffff'), new THREE.TorusGeometry(0.1, 0.022, lite ? 5 : 8, lite ? 14 : 22), 'Head', [0, baseY, hz - 0.004], [Math.PI / 2 - 0.12, 0, 0]);
+    const tip = santa ? [0, baseY + h - 0.12 + 0.01, hz - 0.01 - 0.17 - 0.03] : [0, baseY + h - 0.05 + 0.01, hz - 0.01 - 0.17 - 0.02];
+    kit.rigid('trim', trimFurS('#ffffff'), new THREE.IcosahedronGeometry(0.034, lite ? 1 : 2), 'Head', tip);
+  }
+  if (hood) {
+    kit.rigid('trim', M.trim, new THREE.TorusGeometry(0.098, 0.016, 6, lite ? 14 : 22), 'Head', [0, L.eyeY + 0.0, L.headFront - 0.035], [0.25, 0, 0], [1, 1.2, 1]);
+    for (const s of [-1, 1]) {
+      const ag = antlerGeo(0.7, s);
+      ag.rotateY(Math.PI);
+      kit.rigid('hard', M.hard, colorGeo(ag, skin.trim), 'Head', [s * 0.055, top - 0.02, hz - 0.01], [0, -s * 0.3, 0]);
+      const ear = new THREE.SphereGeometry(1, 10, 8); ear.scale(0.022, 0.05, 0.012);
+      kit.rigid('cloth', M.cloth, colorGeo(ear, mainC), 'Head', [s * 0.085, top - 0.06, hz - 0.03], [0.2, 0, -s * 1.1]);
+    }
+  }
+  if (skin.nose) {
+    kit.rigid('nose', { color: skin.nose, r: 0.15, emissive: skin.nose, ei: 0.6, env: 1 }, new THREE.SphereGeometry(0.019, 14, 10), 'Head', [0, L.eyeY - 0.05, L.headFront + 0.004]);
+  }
+  if (skin.beard) {
+    const must = new THREE.SphereGeometry(0.024, 12, 8); must.scale(1.35, 0.5, 0.6);
+    for (const s of [-1, 1]) kit.rigid('beard', M.beard, must, 'Head', [s * 0.022, L.eyeY - 0.072, L.headFront - 0.012], [0, 0, -s * 0.3]);
+  }
+}
+
+// Oči a obočí z původního modelu (skinované ke stejné kostře).
+function addFace(kit, skin, o) {
+  const D = kit.D;
+  if (D.eyes) {
+    const g = D.eyes.geo.clone().applyMatrix4(D.eyes.bind);
+    for (const k of Object.keys(g.attributes)) if (!['position', 'normal', 'uv', 'skinIndex', 'skinWeight'].includes(k)) g.deleteAttribute(k);
+    kit.add('eyes', o.glow ? { color: o.glow, glow: 2.6 } : { eyeTex: true, color: '#ffffff' }, g);
+  }
+  if (D.brows && o.brow) {
+    const g = D.brows.geo.clone().applyMatrix4(D.brows.bind);
+    for (const k of Object.keys(g.attributes)) if (!['position', 'normal', 'uv', 'skinIndex', 'skinWeight'].includes(k)) g.deleteAttribute(k);
+    kit.add('brows', { browTex: true, color: o.brow }, g);
+  }
+}
+
+function dressKrampus(kit, skin) {
+  const D = kit.D, L = D.L, lite = kit.lite;
+  const ember = skin.id === 'ember';
+  const beltY = (L.pelvis.y + L.spine1.y) / 2 + 0.03;
+  const M = {
+    skin: { skinTex: skin.skin, wrinkle: true },
+    fur: furBaseS(skin.main, [14, 14]),
+    tuft: { color: skin.fur, r: 0.9, vc: true, sheen: 0.45, sheenC: hexLerp(skin.fur, '#ffffff', 0.3), sheenR: 0.6, ...(ember ? { emissive: 0xff3a00, ei: 0.45 } : {}) },
+    leather: { ...leatherS('#ffffff'), vc: true },
+    hard: { color: 0xffffff, r: 0.42, vc: true, nrm: 'wrinkle', ns: 0.5, rep: [10, 10] },
+    metal: { color: 0xffffff, r: 0.4, mt: 0.85, env: 1, vc: true },
+  };
+  const scalp = (c) => (c.y > L.eyeY + 0.03) || (c.z < L.headC.z - 0.0) || (Math.abs(c.x) > 0.068 && c.y > L.eyeY - 0.09);
+  const cost = (zone, c) => {
+    const ax = Math.abs(c.x);
+    switch (zone) {
+      case 'head': return scalp(c) ? ['fur', 0.016] : ['skin', 0];
+      case 'neck': return ['fur', 0.026];
+      case 'chest': return ['fur', 0.03];
+      case 'waist': case 'pelvis':
+        if (Math.abs(c.y - beltY) < 0.035) return ['belt', 0.04];
+        return ['fur', 0.032];
+      case 'upperarm': return ['fur', 0.026];
+      case 'forearm': return (ax - L.elL.x) / (L.wrL.x - L.elL.x) < 0.72 ? ['fur', 0.022] : ['skin', 0.003];
+      case 'hand': return ['skin', 0.002];
+      case 'thigh': return ['fur', 0.03];
+      case 'calf': return ['fur', c.y < L.ankL.y + 0.07 ? 0.012 : 0.024];
+      case 'foot': return ['hoof', 0.006];
+    }
+    return ['fur', 0.02];
+  };
+  // kozí čenich, nadočnicové oblouky, kopyta (zkrácená chodidla)
+  const deform = (i, p, n, zone, Lm, out) => {
+    if (zone === 'head' || zone === 'neck') {
+      const front = sstep(Lm.headC.z + 0.01, Lm.headFront - 0.02, p.z);
+      const sn = Math.exp(-((p.x / 0.042) ** 2) - (((p.y - (Lm.eyeY - 0.068)) / 0.045) ** 2)) * front;
+      const brow = Math.exp(-(((p.y - (Lm.eyeY + 0.024)) / 0.016) ** 2)) * sstep(Lm.headC.z + 0.03, Lm.eyeZ, p.z) * (1 - sstep(0.04, 0.065, Math.abs(p.x)));
+      out.set(0, -0.012 * sn, 0.07 * sn + 0.012 * brow);
+    } else if (zone === 'foot') {
+      const ank = p.x > 0 ? Lm.ankL : Lm.ankR;
+      if (p.z > ank.z) out.z = -(p.z - ank.z) * 0.42;
+      out.x = -(p.x - ank.x) * 0.15;
+    }
+  };
+  const parts = new Map();
+  const sub = { add: (key, spec, geo) => { parts.set(key, geo); return geo; }, D, lite };
+  sewBody(sub, cost, { skin: M.skin, fur: 1, belt: 1, hoof: 1 }, deform);
+  if (parts.has('skin')) kit.add('skin', M.skin, parts.get('skin'));
+  if (parts.has('fur')) kit.add('fur', M.fur, parts.get('fur'));
+  if (parts.has('belt')) kit.add('leather', M.leather, colorGeo(parts.get('belt'), skin.sec));
+  if (parts.has('hoof')) kit.add('hard', M.hard, colorGeo(parts.get('hoof'), '#16110f'));
+  // dlouhý chlupatý šos
+  const sk = skirtGeo(D, { top: beltY - 0.03, hem: L.kneeL.y + 0.06, seg: lite ? 14 : 22, rows: lite ? 3 : 5, pad: 0.035, flare: 0.05, cz: L.pelvis.z + 0.0, curve: 0.8, rag: 0.05 });
+  kit.add('fur', { ...M.fur, side: true }, sk.geo);
+  // srst: chomáče po celém těle (hustá hříva na ramenou)
+  const pushOf = (z) => ({ head: 0.016, neck: 0.026, chest: 0.03, waist: 0.032, pelvis: 0.032, upperarm: 0.026, forearm: 0.022, thigh: 0.03, calf: 0.024 }[z] || 0.02);
+  const f = lite ? 0.32 : 1;
+  const T = (n) => Math.max(4, Math.round(n * f));
+  const tf = { push: pushOf };
+  skinTufts(kit, 'tuft', M.tuft, T(150), 11, (z, x, y) => (z === 'chest' || z === 'neck' || z === 'upperarm') && y > L.spine3.y + 0.02, { ...tf, L: [0.07, 0.12], R: [0.014, 0.022], down: 0.6, droop: 0.55 });
+  skinTufts(kit, 'tuft', M.tuft, T(90), 12, (z) => z === 'chest' || z === 'waist', { ...tf, L: [0.05, 0.085], R: [0.012, 0.018], down: 1.3 });
+  skinTufts(kit, 'tuft', M.tuft, T(80), 13, (z) => z === 'upperarm', { ...tf, L: [0.045, 0.08], R: [0.012, 0.018], down: 1.2 });
+  skinTufts(kit, 'tuft', M.tuft, T(60), 14, (z, x) => z === 'forearm' && (Math.abs(x) - L.elL.x) / (L.wrL.x - L.elL.x) < 0.72, { ...tf, L: [0.04, 0.065], R: [0.011, 0.016], down: 1.2 });
+  skinTufts(kit, 'tuft', M.tuft, T(110), 15, (z, x, y) => z === 'thigh' && y < L.hipL.y - 0.15, { ...tf, L: [0.05, 0.085], R: [0.013, 0.02], down: 1.4 });
+  skinTufts(kit, 'tuft', M.tuft, T(100), 16, (z) => z === 'calf', { ...tf, L: [0.045, 0.08], R: [0.012, 0.019], down: 1.5 });
+  skinTufts(kit, 'tuft', M.tuft, T(80), 17, (z, x, y, zz) => z === 'head' && (y > L.eyeY + 0.035 || zz < L.headC.z - 0.01), { ...tf, L: [0.04, 0.075], R: [0.012, 0.018], down: 0.5, droop: 0.6 });
+  skinTufts(kit, 'tuft', M.tuft, T(30), 18, (z, x, y, zz) => z === 'head' && y < L.eyeY - 0.075 && zz > L.headC.z + 0.02 && Math.abs(x) < 0.04, { L: [0.06, 0.1], R: [0.008, 0.013], down: 2.5, out: 0.3, droop: 0.1 });
+  // kopyta: rozštěp + chomáč nad kopytem
+  for (const s of [-1, 1]) {
+    const ank = s > 0 ? L.ankL : L.ankR;
+    kit.rigid('hard', M.hard, colorGeo(boxG(0.008, 0.05, 0.08), '#050404'), s > 0 ? 'foot_l' : 'foot_r', [ank.x, 0.03, ank.z + 0.11]);
+  }
+  // pás: přezka, řetěz přes hruď, rolnička, metla na zádech
+  const bz = torsoFront(D, beltY) + 0.04;
+  kit.rigid('metal', M.metal, colorGeo(new THREE.TorusGeometry(0.022, 0.007, 6, 14), '#55585e'), 'pelvis', [0, beltY, bz + 0.004]);
+  {
+    const A = new THREE.Vector3(0.17, L.spine3.y + 0.12, 0), Bp = new THREE.Vector3(-0.16, beltY + 0.03, 0);
+    const n = lite ? 9 : 13;
+    const link = new THREE.TorusGeometry(0.019, 0.006, 4, lite ? 6 : 8);
+    link.scale(1.5, 1, 1);
+    const dir = new THREE.Vector3().subVectors(Bp, A).normalize();
+    for (let i = 0; i <= n; i++) {
+      const t = i / n;
+      const p = new THREE.Vector3().lerpVectors(A, Bp, t);
+      p.y -= Math.sin(t * Math.PI) * 0.03;
+      p.z = torsoFront(D, p.y, p.x) + 0.04;
+      const g = link.clone();
+      g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(1, 0, 0), dir));
+      if (i % 2) g.applyQuaternion(new THREE.Quaternion().setFromAxisAngle(dir, Math.PI / 2));
+      kit.rigid('metal', M.metal, colorGeo(g, '#55585e'), p.y > L.spine2.y + 0.05 ? 'spine_03' : p.y > L.spine1.y + 0.03 ? 'spine_02' : 'spine_01', [p.x, p.y, p.z]);
+    }
+  }
+  kit.rigid('metal', M.metal, colorGeo(bellGeo(1.6), '#e3b24a'), 'pelvis', [0.07, beltY - 0.05, torsoFront(D, beltY - 0.05, 0.07) + 0.05]);
+  {
+    const rnd = rng(17);
+    const list = [];
+    for (let i = 0; i < (lite ? 5 : 8); i++) {
+      const a = rnd() * TAU, rr = rnd() * 0.015;
+      const tip = [Math.cos(a) * (0.025 + rnd() * 0.04), 0.42 + rnd() * 0.08, Math.sin(a) * (0.025 + rnd() * 0.04)];
+      list.push(taperTube([[Math.cos(a) * rr, 0, Math.sin(a) * rr], [tip[0] * 0.5, 0.22, tip[2] * 0.5], tip], 0.005, 0.0013, 4, 3));
+    }
+    const birch = mergeGeos(list);
+    const bzB = torsoFront(D, L.spine2.y, 0.1, true) - 0.05;
+    kit.rigid('hard', M.hard, colorGeo(birch, '#5a3a22'), 'spine_03', [0.12, L.spine1.y - 0.05, bzB], [-0.25, 0, -0.35]);
+    kit.rigid('hard', M.hard, colorGeo(new THREE.CylinderGeometry(0.022, 0.022, 0.025, 10), '#8a1a1a'), 'spine_03', [0.125, L.spine1.y - 0.01, bzB + 0.008], [-0.25, 0, -0.35]);
+  }
+  // hlava: rohy, kozí uši, nos, tesáky, jazyk, žhnoucí oči
+  addFace(kit, skin, { glow: skin.eyes, brow: null });
+  const hz = L.headC.z, top = L.headTop;
+  for (const s of [-1, 1]) {
+    const horn = taperTube([
+      [0, 0, 0], [s * 0.035, 0.09, -0.02], [s * 0.12, 0.17, -0.07], [s * 0.21, 0.2, -0.05], [s * 0.25, 0.28, 0.005], [s * 0.23, 0.36, 0.04],
+    ], 0.032, 0.002, lite ? 12 : 22, lite ? 6 : 8, 0.07);
+    kit.rigid('hard', M.hard, colorGeo(horn, skin.horn), 'Head', [s * 0.05, top - 0.04, hz + 0.0]);
+    const ear = new THREE.SphereGeometry(1, 10, 8); ear.scale(0.016, 0.062, 0.03);
+    kit.rigid('hard', M.hard, colorGeo(ear, skin.skin), 'Head', [s * (L.headHalfW + 0.03), L.eyeY - 0.005, hz - 0.015], [0.2, 0, s * 1.15]);
+    kit.rigid('hard', M.hard, colorGeo(new THREE.SphereGeometry(0.0075, 6, 4), '#100505'), 'Head', [s * 0.014, L.eyeY - 0.06, L.headFront + 0.066]);
+    const fang = new THREE.ConeGeometry(0.0065, 0.03, 6); fang.rotateX(Math.PI);
+    kit.rigid('hard', M.hard, colorGeo(fang, '#f0e8d4'), 'Head', [s * 0.022, L.eyeY - 0.11, L.headFront + 0.035]);
+  }
+  const pad = new THREE.SphereGeometry(0.028, 12, 8); pad.scale(1.15, 0.7, 0.6);
+  kit.rigid('hard', M.hard, colorGeo(pad, '#' + new THREE.Color(skin.skin).multiplyScalar(0.4).getHexString()), 'Head', [0, L.eyeY - 0.055, L.headFront + 0.06]);
+  const tongue = taperTube([[0, 0, 0], [0.004, -0.035, 0.03], [0.012, -0.11, 0.04], [0.016, -0.19, 0.02], [0.02, -0.24, 0.0]], 0.017, 0.009, lite ? 8 : 12, lite ? 5 : 7);
+  tongue.scale(1, 1, 0.7);
+  kit.rigid('hard', M.hard, colorGeo(tongue, '#c81c36'), 'Head', [0, L.eyeY - 0.1, L.headFront + 0.035]);
+  // drápy na prstech
+  for (const s of ['l', 'r']) {
+    for (const fn of [...FINGERS, 'thumb']) {
+      const b3 = fn === 'thumb' ? `thumb_03_${s}` : `${fn}_03_${s}`;
+      const leaf = `${fn}_04_leaf_${s}`;
+      if (!D.boneIndex.has(b3) || !D.boneIndex.has(leaf)) continue;
+      const p0 = D.BP(b3), p1 = D.BP(leaf);
+      const dir = p1.clone().sub(p0).normalize();
+      const claw = new THREE.ConeGeometry(0.0065, 0.032, 6);
+      claw.translate(0, 0.016, 0);
+      // lehce zahnout dolů (k dlani)
+      const pos = claw.attributes.position;
+      for (let i = 0; i < pos.count; i++) { const t = pos.getY(i) / 0.032; pos.setZ(i, pos.getZ(i) - 0.008 * t * t); }
+      claw.computeVertexNormals();
+      claw.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(_Y, dir));
+      kit.rigid('hard', M.hard, colorGeo(claw, '#15110e'), b3, [p1.x - dir.x * 0.006, p1.y - dir.y * 0.006, p1.z - dir.z * 0.006]);
+    }
+  }
+}
+
+// ------------------------------------------------------------------ materiály postav
+function charMat(spec, lite) {
+  const D = CH;
+  const key = 'ch' + (lite ? 'L' : 'S') + JSON.stringify(spec);
+  let m = matCache.get(key);
+  if (m) return m;
+  if (spec.skinTex !== undefined) {
+    // přebarvení pleťové textury na odstín skinu (poměr k průměrné barvě textury)
+    const t = new THREE.Color(spec.skinTex), a = D.skinAvg;
+    const c = new THREE.Color(Math.min(4, t.r / Math.max(0.02, a.r)), Math.min(4, t.g / Math.max(0.02, a.g)), Math.min(4, t.b / Math.max(0.02, a.b)));
+    if (lite) m = new THREE.MeshLambertMaterial({ color: c, map: D.skinMap });
+    else {
+      m = new THREE.MeshStandardMaterial({ color: c, map: D.skinMap, roughness: spec.wrinkle ? 0.75 : 0.62, metalness: 0 });
+      if (D.skinNormal) { m.normalMap = D.skinNormal; m.normalScale = new THREE.Vector2(1, 1).multiplyScalar(spec.wrinkle ? 1.6 : 1); }
+      if (spec.wrinkle) { m.roughnessMap = texRep('r:wrinkle', [6, 6]); }
+    }
+  } else if (spec.eyeTex) {
+    const map = D.eyes && D.eyes.map;
+    m = lite ? new THREE.MeshLambertMaterial({ map }) : new THREE.MeshStandardMaterial({ map, roughness: 0.25, metalness: 0 });
+  } else if (spec.browTex) {
+    const map = D.brows && D.brows.map;
+    const p = { color: new THREE.Color(spec.color), map, alphaTest: 0.35, side: THREE.DoubleSide };
+    m = lite ? new THREE.MeshLambertMaterial(p) : new THREE.MeshStandardMaterial({ ...p, roughness: 0.8, metalness: 0 });
+  } else {
+    m = getMat(spec, lite);
+  }
+  matCache.set(key, m);
+  return m;
+}
+
+// ------------------------------------------------------------------ šablony a instance
+const skTplCache = new Map();
+function skinnedTemplate(team, skinId, lite) {
+  const skin = skinOf(team, skinId);
+  const t = team === 'K' ? 'K' : 'E';
+  const key = `${t}:${skin.id}:${lite ? 1 : 0}`;
+  let tpl = skTplCache.get(key);
+  if (tpl) return tpl;
+  const D = CH;
+  const kit = new CharKit(D, lite);
+  if (t === 'K') dressKrampus(kit, skin); else dressElf(kit, skin);
+
+  const root = new THREE.Group();
+  root.name = 'player';
+  const flip = new THREE.Group();
+  flip.name = 'body';
+  flip.rotation.y = Math.PI; // model hledí na +Z, hra chce −Z
+  root.add(flip);
+  const rig = D.rig.clone(true);
+  flip.add(rig);
+  const bones = D.skel.bones.map((b) => rig.getObjectByName(b.name));
+  const skeleton = new THREE.Skeleton(bones, D.skel.boneInverses);
+  const ident = new THREE.Matrix4();
+  const sphere = new THREE.Sphere(new THREE.Vector3(0, 0.9, 0), 2.4);
+  let tris = 0;
+  for (const [mk, p] of kit.parts) {
+    const geo = mergeSkinned(p.list);
+    for (const g of p.list) g.dispose();
+    if (!p.spec.vc && geo.attributes.color) geo.deleteAttribute('color');
+    const mesh = new THREE.SkinnedMesh(geo, charMat(p.spec, lite));
+    mesh.name = 'skin:' + mk;
+    mesh.bind(skeleton, ident);
+    mesh.boundingSphere = sphere.clone();
+    mesh.castShadow = true;
+    flip.add(mesh);
+    tris += geo.index.count / 3;
+  }
+  // uhelná bomba na zádech (dítě kosti hrudníku)
+  const bomb = makeWeaponModel('bomb', 'factory', { lite }).group;
+  bomb.name = 'bombBack';
+  bomb.visible = false;
+  const sp3 = rig.getObjectByName('spine_03');
+  const bindSp3 = D.bindWorld[D.boneIndex.get('spine_03')];
+  const want = new THREE.Matrix4().compose(
+    new THREE.Vector3(0, D.L.spine2.y + 0.06, torsoFront(D, D.L.spine2.y + 0.06, 0, true) - (t === 'K' ? 0.11 : 0.085)),
+    new THREE.Quaternion().setFromAxisAngle(_Y, Math.PI), new THREE.Vector3(1.3, 1.3, 1.3));
+  new THREE.Matrix4().copy(bindSp3).invert().multiply(want).decompose(bomb.position, bomb.quaternion, bomb.scale);
+  sp3.add(bomb);
+  tpl = { root, tris };
+  skTplCache.set(key, tpl);
+  return tpl;
+}
+
+// Kde je zbraň vůči středu ramen (osy postavy: +x vpravo, +y nahoru, −z vpřed), podle typu.
+const SK_HOLD = {
+  long: { pos: [0.085, -0.1, -0.2], left: true },
+  pistol: { pos: [0.04, -0.06, -0.43], left: 'pistol' },
+  knife: { pos: [0.2, -0.33, -0.3], free: true },
+  nade: { pos: [0.22, -0.2, -0.3], free: true },
+};
+function skHoldFor(key) {
+  if (key === 'knife') return SK_HOLD.knife;
+  if (key === 'pistol' || key === 'magnum') return SK_HOLD.pistol;
+  if (!key || key === 'grenade' || key === 'smoke' || key === 'flash' || key === 'bomb') return SK_HOLD.nade;
+  return SK_HOLD.long;
+}
+
+// Jak daleko za úchop (osa +Z) sahá zbraň – pažba.
+const rearCache = new Map();
+function weaponRear(key) {
+  if (rearCache.has(key)) return rearCache.get(key);
+  const g = weaponTemplate(key);
+  g.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(g);
+  const r = Math.max(0, box.max.z);
+  rearCache.set(key, r);
+  return r;
+}
+
+// Rámec ruky z požadovaného směru prstů (F) a normály dlaně (N) ve světě.
+function handQuat(side, F, N, out) {
+  const hf = CH.handFrames[side];
+  const f = _v4.copy(F).normalize();
+  const n = _v5.copy(N).addScaledVector(f, -N.dot(f)).normalize();
+  const s = new THREE.Vector3().crossVectors(f, n);
+  _m1.makeBasis(f, n, s);
+  _m2.makeBasis(hf.fing, hf.palm, hf.side).transpose();
+  return out.setFromRotationMatrix(_m1.multiply(_m2));
+}
+
+// Póza ruky vůči rámci zbraně (+x vpravo, +y nahoru, −z vpřed): poloha zápěstí a natočení.
+function gripPose(side, kind, leftAt, out) {
+  const F = new THREE.Vector3(), N = new THREE.Vector3(), at = new THREE.Vector3();
+  let a = 0.075, b = 0.042;
+  if (side === 'r') {
+    F.set(0, kind === 'long' ? -0.55 : -0.32, -1);
+    N.set(-1, 0.05, 0);
+  } else if (kind === 'pistol') {
+    F.set(0.25, -0.45, -1);
+    N.set(0.85, 0.45, 0.1);
+    at.set(-0.012, -0.05, 0.0);
+    a = 0.07; b = 0.035;
+  } else {
+    F.set(0.6, 0.05, -0.75);
+    N.set(0.25, 1, 0.1);
+    at.copy(leftAt);
+    a = 0.075; b = 0.05;
+  }
+  handQuat(side, F, N, out.q);
+  const f = F.normalize(), n = N.addScaledVector(f, -N.dot(f)).normalize();
+  out.p.copy(at).addScaledVector(f, -a).addScaledVector(n, -b);
+  return out;
+}
+
+// Pokrčení prstů kolem rukojeti (rotace k dlani kolem osy kolmé na prst a normálu dlaně).
+function curlFingers(bones, side, curls) {
+  const D = CH;
+  const hq = D.BQ('hand_' + side);
+  const palmW = D.handFrames[side].palm.clone().applyQuaternion(hq);
+  for (const fn of [...FINGERS, 'thumb']) {
+    const c = curls[fn] || curls.all || [0, 0, 0];
+    for (let k = 0; k < 3; k++) {
+      const name = `${fn}_0${k + 1}_${side}`;
+      const bi = D.boneIndex.get(name);
+      if (bi === undefined) continue;
+      const bone = bones[bi];
+      if (!bone.userData.rest) bone.userData.rest = bone.quaternion.clone();
+      const bq = D.BQ(name);
+      const child = D.boneIndex.get(`${fn}_0${k + 2}_${side}`) ?? D.boneIndex.get(`${fn}_04_leaf_${side}`);
+      const dirW = child !== undefined ? new THREE.Vector3().setFromMatrixPosition(D.bindWorld[child]).sub(D.BP(name)).normalize() : new THREE.Vector3(0, 1, 0).applyQuaternion(bq);
+      const pw = fn === 'thumb' ? palmW.clone().addScaledVector(D.BP('middle_01_' + side).sub(D.BP('hand_' + side)).normalize(), 0.6).normalize() : palmW;
+      const axisW = new THREE.Vector3().crossVectors(dirW, pw).normalize();
+      const axisL = axisW.applyQuaternion(bq.clone().invert());
+      bone.quaternion.copy(bone.userData.rest).multiply(_q1.setFromAxisAngle(axisL, c[k]));
+    }
+  }
+}
+const CURL_GRIP = { all: [1.25, 1.35, 0.85], index: [0.35, 0.45, 0.3], thumb: [0.35, 0.35, 0.25] };
+const CURL_SUPPORT = { all: [0.95, 0.95, 0.6], thumb: [0.25, 0.2, 0.1] };
+const CURL_RELAX = { all: [0.45, 0.55, 0.35], thumb: [0.15, 0.15, 0.1] };
+
+// natočení kosti tak, aby její vektor „from“ (svět) mířil na „to“
+function aimBone(bone, from, to, w = 1) {
+  if (from.lengthSq() < 1e-10 || to.lengthSq() < 1e-10) return;
+  _q1.setFromUnitVectors(_v4.copy(from).normalize(), _v5.copy(to).normalize());
+  bone.parent.getWorldQuaternion(_q2);
+  bone.getWorldQuaternion(_q3);
+  _q3.premultiply(_q1);
+  const local = _q2.invert().multiply(_q3);
+  if (w >= 1) bone.quaternion.copy(local); else bone.quaternion.slerp(local, w);
+}
+function setBoneWorldQuat(bone, q, w = 1) {
+  bone.parent.getWorldQuaternion(_q2);
+  const local = _q2.invert().multiply(_q3.copy(q));
+  if (w >= 1) bone.quaternion.copy(local); else bone.quaternion.slerp(local, w);
+}
+
+const _A = new THREE.Vector3(), _B = new THREE.Vector3(), _C = new THREE.Vector3(), _E2 = new THREE.Vector3(), _T2 = new THREE.Vector3(), _PP = new THREE.Vector3();
+// Dvoukloubová IK ve světových souřadnicích: rameno → loket → zápěstí na cíl, loket k pólu, ruka natočená na handQ.
+function ikArm(up, lo, hand, target, pole, handQ, w = 1) {
+  if (w <= 0.001) return;
+  up.getWorldPosition(_A); lo.getWorldPosition(_B); hand.getWorldPosition(_C);
+  const la = _A.distanceTo(_B), lb = _B.distanceTo(_C);
+  _T2.subVectors(target, _A);
+  let dist = _T2.length();
+  if (dist < 1e-5) return;
+  _T2.multiplyScalar(1 / dist);
+  dist = Math.min(Math.max(dist, Math.abs(la - lb) + 0.01), (la + lb) * 0.999);
+  const cosA = (la * la + dist * dist - lb * lb) / (2 * la * dist);
+  const sinA = Math.sqrt(Math.max(0, 1 - cosA * cosA));
+  _PP.copy(pole).addScaledVector(_T2, -pole.dot(_T2));
+  if (_PP.lengthSq() < 1e-8) _PP.set(0, -1, 0);
+  _PP.normalize();
+  _E2.copy(_A).addScaledVector(_T2, la * cosA).addScaledVector(_PP, la * sinA);
+  aimBone(up, _v1.subVectors(_B, _A), _v2.subVectors(_E2, _A), w);
+  up.updateMatrixWorld(true);
+  lo.getWorldPosition(_B); hand.getWorldPosition(_C);
+  _v3.copy(_A).addScaledVector(_T2, dist);
+  aimBone(lo, _v1.subVectors(_C, _B), _v2.subVectors(_v3, _B), w);
+  lo.updateMatrixWorld(true);
+  if (handQ) {
+    setBoneWorldQuat(hand, handQ, w);
+    // polovinu natočení zápěstí přenést do předloktí (méně zkroucená kůže)
+    const ax = _v1.copy(hand.position).normalize();
+    const hq = hand.quaternion;
+    const d = hq.x * ax.x + hq.y * ax.y + hq.z * ax.z;
+    _q1.set(ax.x * d, ax.y * d, ax.z * d, hq.w);
+    if (_q1.lengthSq() > 1e-8) {
+      _q1.normalize();
+      _q2.identity().slerp(_q1, 0.5);
+      lo.quaternion.multiply(_q2);
+      hand.quaternion.premultiply(_q2.invert());
+    }
+    lo.updateMatrixWorld(true);
+  }
+}
+
+const WORLD_X = new THREE.Vector3(1, 0, 0);
+const CROUCH_BLEND = 0.78;
+const SK_WEAPON_SCALE = 1.0; // realistické tělo → zbraně ve skutečné velikosti
+const WORLD_Y = new THREE.Vector3(0, 1, 0);
+function makeSkinnedPlayer(team, skinId, opts = {}) {
+  const D = CH;
+  const lite = !!opts.lite;
+  const K = team === 'K';
+  const tpl = skinnedTemplate(team, skinId, lite);
+  const root = D.cloneFn(tpl.root);
+  let skeleton = null;
+  root.traverse((o) => {
+    if (!o.isSkinnedMesh) return;
+    if (!skeleton) skeleton = o.skeleton;
+    else o.bind(skeleton, o.bindMatrix);
+  });
+  const B = (n) => skeleton.bones[D.boneIndex.get(n)];
+  const body = root.getObjectByName('body');
+  const bomb = root.getObjectByName('bombBack');
+  const bn = {
+    pelvis: B('pelvis'), sp1: B('spine_01'), sp2: B('spine_02'), sp3: B('spine_03'), neck: B('neck_01'), head: B('Head'),
+    upL: B('upperarm_l'), loL: B('lowerarm_l'), haL: B('hand_l'), upR: B('upperarm_r'), loR: B('lowerarm_r'), haR: B('hand_r'),
+  };
+  const mixer = new THREE.AnimationMixer(root);
+  const acts = {};
+  for (const k of Object.keys(CHAR_CLIPS)) {
+    const a = mixer.clipAction(D.clips[k]);
+    a.play();
+    a.weight = 0;
+    acts[k] = a;
+  }
+  const info = D.clipInfo;
+  const seed = Math.random();
+  const st = { phase: seed, idleOff: seed * 7.3, lastT: null, s: { speed: 0, crouch: 0, pitch: 0, dead: 0, swing: 0, time: 0 } };
+  let curKey, curWrap, curWeapon = null, hold = skHoldFor(null), holdInfo = null;
+  const holdPos = new THREE.Vector3();
+  const gripR = { p: new THREE.Vector3(), q: new THREE.Quaternion() }, gripL = { p: new THREE.Vector3(), q: new THREE.Quaternion() };
+  const weaponLocal = new THREE.Matrix4();
+  const tmpM = new THREE.Matrix4(), Wq = new THREE.Quaternion(), Wp = new THREE.Vector3(), rq = new THREE.Quaternion();
+  const tgt = new THREE.Vector3(), hq = new THREE.Quaternion(), pole = new THREE.Vector3(), leftAt = new THREE.Vector3();
+  const axisQ = [0, 1, 2, 3, 4].map(() => new THREE.Quaternion()), accQ = new THREE.Quaternion();
+
+  function computeGrips() {
+    const sc = SK_WEAPON_SCALE;
+    holdPos.fromArray(hold.pos);
+    if (curWeapon && hold === SK_HOLD.long) {
+      // pažba opřená v rameni (nesmí projít trupem ani zády)
+      const rear = weaponRear(curKey) * sc;
+      holdPos.z = Math.min(holdPos.z, -0.03 - rear);
+    }
+    gripPose('r', hold === SK_HOLD.long ? 'long' : 'pistol', null, gripR);
+    if (holdInfo && holdInfo.left) leftAt.set(holdInfo.left[0] * sc, holdInfo.left[1] * sc, Math.max(holdInfo.left[2] * sc, -0.26));
+    else leftAt.set(0, -0.02, -0.24);
+    gripPose('l', hold.left === 'pistol' || (holdInfo && holdInfo.type === 'pistol') ? 'pistol' : 'long', leftAt, gripL);
+    // zbraň v ruce: weapon = hand⁻¹ · W (W = rámec zbraně)
+    weaponLocal.compose(gripR.p, gripR.q, _v1.set(1, 1, 1)).invert();
+    if (curWeapon) {
+      const g = curWeapon.group;
+      tmpM.copy(weaponLocal).multiply(_m1.makeScale(sc, sc, sc));
+      tmpM.decompose(g.position, g.quaternion, g.scale);
+    }
+    curlFingers(skeleton.bones, 'r', CURL_GRIP);
+    curlFingers(skeleton.bones, 'l', hold.free ? CURL_RELAX : CURL_SUPPORT);
+  }
+
+  function lerpW(v, anchors) {
+    // vrací váhy pro kotvy (po částech lineárně)
+    const w = new Array(anchors.length).fill(0);
+    if (v <= anchors[0]) { w[0] = 1; return w; }
+    for (let i = 1; i < anchors.length; i++) {
+      if (v <= anchors[i]) { const t = (v - anchors[i - 1]) / (anchors[i] - anchors[i - 1]); w[i - 1] = 1 - t; w[i] = t; return w; }
+    }
+    w[anchors.length - 1] = 1;
+    return w;
+  }
+
+  function animate(dt, s = {}) {
+    dt = Math.max(0, Math.min(0.1, Number(dt) || 0));
+    const speed = Math.max(0, Number(s.speed) || 0);
+    const crouch = Math.max(0, Math.min(1, Number(s.crouch) || 0));
+    const cw = crouch * CROUCH_BLEND; // animace dřepu je hlubší než herní dřep (1,2 m)
+    const pitch = Math.max(-1.4, Math.min(1.4, Number(s.pitch) || 0));
+    const dead = Math.max(0, Math.min(1, Number(s.dead) || 0));
+    const swing = Math.max(0, Math.min(1, Number(s.swing) || 0));
+    const time = Number(s.time) || 0;
+    const alive = 1 - dead;
+    // --- lokomoce
+    const sv = speed * (dead > 0 ? 0 : 1);
+    const ws = lerpW(sv, [0, 1.3, 3.6, 7.2]); // idle, walk, jog, sprint
+    const wc = lerpW(sv, [0, 1.4]); // crouch idle, crouch walk
+    const sumMove = ws[1] + ws[2] + ws[3];
+    const strideS = sumMove > 0 ? (ws[1] * info.walk.stride + ws[2] * info.jog.stride + ws[3] * info.sprint.stride) / sumMove : info.walk.stride;
+    const stride = strideS * (1 - cw) + info.cwalk.stride * cw;
+    if (sv > 0.02) st.phase = (st.phase + dt * sv / Math.max(0.3, stride)) % 1;
+    const loopT = (k) => (((st.phase + info[k].offset) % 1) + 1) % 1 * info[k].dur;
+    const wd = sstep(0, 0.1, dead);
+    const k1 = (1 - cw) * (1 - wd), k2 = cw * (1 - wd);
+    acts.idle.weight = ws[0] * k1; acts.idle.time = (time + st.idleOff) % info.idle.dur;
+    acts.walk.weight = ws[1] * k1; acts.walk.time = loopT('walk');
+    acts.jog.weight = ws[2] * k1; acts.jog.time = loopT('jog');
+    acts.sprint.weight = ws[3] * k1; acts.sprint.time = loopT('sprint');
+    acts.cidle.weight = wc[0] * k2; acts.cidle.time = (time + st.idleOff) % info.cidle.dur;
+    acts.cwalk.weight = wc[1] * k2; acts.cwalk.time = loopT('cwalk');
+    acts.death.weight = wd; acts.death.time = Math.min(dead, 1) * (acts.death.getClip().duration - 0.001);
+    mixer.update(0);
+    root.updateMatrixWorld(true);
+
+    // --- míření: trup a hlava se naklání s pohledem
+    const aimW = 1 - sstep(0, 0.3, dead);
+    const sw = Math.sin(swing * Math.PI);
+    const pe = pitch * aimW;
+    root.getWorldQuaternion(rq);
+    const ax = _v3.copy(WORLD_X).applyQuaternion(rq);
+    const chain = [bn.sp1, bn.sp2, bn.sp3, bn.neck, bn.head];
+    const share = [0.22, 0.22, 0.26, 0.1, 0.2];
+    // při běhu narovnat trup (zbraň v pohotovosti), hlavu nechat
+    const upright = (ws[2] * 0.22 + ws[3] * 0.3) * (1 - cw) * aimW;
+    const extra = [upright * 0.45, upright * 0.35, upright * 0.2, -upright * 0.3, -upright * 0.4];
+    // dlouhá zbraň: trup natočený bokem (levé rameno vpřed), hlava hledí dopředu
+    const tw = (hold === SK_HOLD.long ? -0.5 : hold === SK_HOLD.pistol ? -0.12 : 0) * aimW;
+    const twist = [tw * 0.3, tw * 0.35, tw * 0.35, -tw * 0.4, -tw * 0.6];
+    for (let i = 0; i < chain.length; i++) chain[i].parent.getWorldQuaternion(axisQ[i]);
+    accQ.identity();
+    for (let i = 0; i < chain.length; i++) {
+      // přírůstek ve světě (kolem os postavy), převedený do lokálního prostoru kosti
+      _q1.setFromAxisAngle(ax, pe * share[i] + extra[i]);
+      _q2.setFromAxisAngle(WORLD_Y, twist[i]);
+      const d = _q2.multiply(_q1);
+      _q3.copy(accQ).invert().multiply(d).multiply(accQ);
+      _q1.copy(axisQ[i]).invert().multiply(_q3).multiply(axisQ[i]);
+      chain[i].quaternion.premultiply(_q1);
+      accQ.premultiply(d);
+    }
+    bn.sp1.updateMatrixWorld(true);
+
+    // --- rámec zbraně
+    if (aimW > 0.001) {
+      bn.upL.getWorldPosition(_v1); bn.upR.getWorldPosition(_v2);
+      Wp.addVectors(_v1, _v2).multiplyScalar(0.5);
+      Wq.copy(rq).multiply(_q1.setFromAxisAngle(WORLD_X, pe - 0.55 * sw * (hold.free ? 1 : 0.4)));
+      _v1.set(holdPos.x, holdPos.y + 0.06 * sw, holdPos.z - 0.22 * sw).applyQuaternion(Wq);
+      Wp.add(_v1);
+      // pravá ruka
+      tgt.copy(gripR.p).applyQuaternion(Wq).add(Wp);
+      hq.copy(Wq).multiply(gripR.q);
+      pole.set(0.5, -1, 0.25).applyQuaternion(Wq);
+      ikArm(bn.upR, bn.loR, bn.haR, tgt, pole, hq, aimW);
+      // levá ruka (dlouhé zbraně, pistole oběma rukama)
+      if (!hold.free) {
+        tgt.copy(gripL.p).applyQuaternion(Wq).add(Wp);
+        // mimo dosah → posunout úchop po zbrani blíž k tělu
+        bn.upL.getWorldPosition(_v1);
+        const reach = 0.5;
+        if (tgt.distanceTo(_v1) > reach) {
+          _v2.set(0, 0, 1).applyQuaternion(Wq);
+          for (let i = 0; i < 8 && tgt.distanceTo(_v1) > reach; i++) tgt.addScaledVector(_v2, 0.02);
+        }
+        hq.copy(Wq).multiply(gripL.q);
+        pole.set(-0.6, -1, 0.1).applyQuaternion(Wq);
+        ikArm(bn.upL, bn.loL, bn.haL, tgt, pole, hq, aimW);
+      }
+    }
+    st.s = { speed, crouch, pitch, dead, swing, time };
+  }
+
+  const model = {
+    root, body, bomb,
+    arms: null, legL: null, legR: null,
+    muzzle: null,
+    weaponKey: null,
+    skinned: true,
+    tris: tpl.tris,
+    setWeapon(key, wrapId = 'factory') {
+      const w = wrapId || 'factory';
+      if (key === curKey && w === curWrap) return;
+      curKey = key; curWrap = w;
+      if (curWeapon) { curWeapon.dispose(); curWeapon = null; }
+      hold = skHoldFor(key);
+      holdInfo = null;
+      if (key) {
+        curWeapon = makeWeaponModel(key, w, { lite });
+        bn.haR.add(curWeapon.group);
+        holdInfo = curWeapon.hold;
+        model.muzzle = curWeapon.muzzle;
+        model.weaponKey = key;
+      } else {
+        model.muzzle = null;
+        model.weaponKey = null;
+      }
+      computeGrips();
+      animate(0, st.s);
+    },
+    animate,
+    // starší rozhraní (main.js je při existenci animate nevolá) – funkční náhrada
+    setWalk(phase, amount = 1) { st.s = { ...st.s, speed: Math.max(0, Math.min(1, amount || 0)) * 5 }; },
+    setCrouch(f) { st.s = { ...st.s, crouch: Math.max(0, Math.min(1, f || 0)) }; },
+    setDead(f) { st.s = { ...st.s, dead: Math.max(0, Math.min(1, f || 0)) }; animate(0, st.s); },
+    setIdle(time) {
+      const now = performance.now() / 1000;
+      const dt = st.lastT === null ? 0 : now - st.lastT;
+      st.lastT = now;
+      animate(dt, { ...st.s, time: time || 0 });
+    },
+    dispose() {
+      if (curWeapon) { curWeapon.dispose(); curWeapon = null; }
+      mixer.stopAllAction();
+      mixer.uncacheRoot(root);
+      root.removeFromParent();
+      if (skeleton) skeleton.dispose(); // jen vlastní kostní textura instance; geometrie/materiály jsou sdílené
+    },
+  };
+  computeGrips();
+  // výchozí póza (náhled v šatně): klidný postoj s mířením
+  animate(0, { speed: 0, crouch: 0, pitch: opts.preview ? -0.05 : 0, dead: 0, swing: 0, time: 0.6 });
+  return model;
+}
+
+// ------------------------------------------------------------------ ruce v pohledu z první osoby (skinované)
+const ARM_BONE = /^(upperarm|lowerarm|hand|index|middle|ring|pinky|thumb)_/;
+const vhTplCache = new Map();
+function viewHandsTemplate(team, skinId, lite) {
+  const skin = skinOf(team, skinId);
+  const key = `${team === 'K' ? 'K' : 'E'}:${skin.id}:${lite ? 1 : 0}`;
+  let tpl = vhTplCache.get(key);
+  if (tpl) return tpl;
+  const D = CH;
+  const full = skinnedTemplate(team, skinId, lite).root;
+  const isArm = D.skel.bones.map((b) => ARM_BONE.test(b.name));
+  const parts = [];
+  full.traverse((o) => {
+    if (!o.isSkinnedMesh || o.name === 'skin:eyes' || o.name === 'skin:brows') return;
+    const g = o.geometry, si = g.attributes.skinIndex, sw = g.attributes.skinWeight, idx = g.index.array;
+    const armV = new Uint8Array(si.count);
+    for (let i = 0; i < si.count; i++) {
+      let a = 0;
+      for (let k = 0; k < 4; k++) if (isArm[si.getComponent(i, k)]) a += sw.getComponent(i, k);
+      armV[i] = a > 0.6 ? 1 : 0;
+    }
+    const keep = [];
+    for (let t = 0; t < idx.length; t += 3) if (armV[idx[t]] && armV[idx[t + 1]] && armV[idx[t + 2]]) keep.push(idx[t], idx[t + 1], idx[t + 2]);
+    if (!keep.length) return;
+    const ng = g.clone();
+    ng.setIndex(keep);
+    parts.push({ geo: ng, mat: o.material, name: o.name });
+  });
+  tpl = { parts };
+  vhTplCache.set(key, tpl);
+  return tpl;
+}
+
+function makeSkinnedViewHands(team, skinId, opts = {}) {
+  const D = CH;
+  const lite = !!opts.lite;
+  const tpl = viewHandsTemplate(team, skinId, lite);
+  const group = new THREE.Group();
+  group.name = 'viewHands';
+  const rig = D.rig.clone(true);
+  group.add(rig);
+  const bones = D.skel.bones.map((b) => rig.getObjectByName(b.name));
+  const skeleton = new THREE.Skeleton(bones, D.skel.boneInverses);
+  const ident = new THREE.Matrix4();
+  for (const p of tpl.parts) {
+    const m = new THREE.SkinnedMesh(p.geo, p.mat);
+    m.name = p.name;
+    m.bind(skeleton, ident);
+    m.castShadow = false;
+    m.receiveShadow = false;
+    m.frustumCulled = false;
+    group.add(m);
+  }
+  const B = (n) => bones[D.boneIndex.get(n)];
+  // kostra natočená dopředu (−Z), ramena přesunutá tak, aby ruce pohodlně dosáhly na zbraň
+  rig.quaternion.premultiply(new THREE.Quaternion().setFromAxisAngle(_Y, Math.PI));
+  rig.position.set(0, -1.5, 0.35);
+  group.updateMatrixWorld(true);
+  const gripR = { p: new THREE.Vector3(), q: new THREE.Quaternion() }, gripL = { p: new THREE.Vector3(), q: new THREE.Quaternion() };
+  const handR = new THREE.Vector3(0, -0.03, 0.02), handL = new THREE.Vector3(0, -0.04, -0.25);
+  gripPose('r', 'long', null, gripR);
+  gripPose('l', 'long', handL, gripL);
+  // pravá ruka: úchop ~ v handR
+  const tR = gripR.p.clone().add(handR);
+  const tL = gripL.p.clone();
+  const place = (up, wrist, offs) => {
+    const want = wrist.clone().add(offs);
+    up.parent.updateMatrixWorld(true);
+    const local = up.parent.worldToLocal(want.clone().applyMatrix4(group.matrixWorld));
+    up.position.copy(local);
+  };
+  group.updateMatrixWorld(true);
+  place(B('upperarm_r'), tR, new THREE.Vector3(0.11, -0.2, 0.36));
+  place(B('upperarm_l'), tL, new THREE.Vector3(-0.2, -0.22, 0.34));
+  group.updateMatrixWorld(true);
+  const toW = (v) => v.clone().applyMatrix4(group.matrixWorld);
+  const gq = group.getWorldQuaternion(new THREE.Quaternion());
+  // výchozí natočení paží zhruba dopředu, aby IK měla stabilní start
+  ikArm(B('upperarm_r'), B('lowerarm_r'), B('hand_r'), toW(tR), new THREE.Vector3(0.5, -1, 0.3).applyQuaternion(gq), gq.clone().multiply(gripR.q), 1);
+  ikArm(B('upperarm_l'), B('lowerarm_l'), B('hand_l'), toW(tL), new THREE.Vector3(-0.7, -1, 0.2).applyQuaternion(gq), gq.clone().multiply(gripL.q), 1);
+  curlFingers(bones, 'r', CURL_GRIP);
+  curlFingers(bones, 'l', CURL_SUPPORT);
+  group.updateMatrixWorld(true);
+  return {
+    group,
+    dispose() { group.removeFromParent(); skeleton.dispose(); },
+  };
+}
+
+// ------------------------------------------------------------------ veřejné rozhraní
+export function makePlayerModel(team, skinId = 'classic', opts = {}) {
+  if (CH) {
+    try { return makeSkinnedPlayer(team, skinId, opts); }
+    catch (err) { console.warn('[models] skinovaná postava selhala, používám záložní:', err); }
+  }
+  return withLegacyAnimate(makePlayerModelLegacy(team, skinId, opts));
+}
+
+export function makeViewHands(team, skinId = 'classic', opts = {}) {
+  if (CH) {
+    try { return makeSkinnedViewHands(team, skinId, opts); }
+    catch (err) { console.warn('[models] skinované ruce selhaly, používám záložní:', err); }
+  }
+  return makeViewHandsLegacy(team, skinId, opts);
+}
+
+// animate() i pro záložní postavy z tuhých dílů
+function withLegacyAnimate(model) {
+  let phase = 0;
+  model.animate = (dt, s = {}) => {
+    dt = Math.max(0, Math.min(0.1, Number(dt) || 0));
+    const speed = Math.max(0, Number(s.speed) || 0);
+    const dead = Math.max(0, Math.min(1, Number(s.dead) || 0));
+    phase += speed * dt * 2.2;
+    model.setCrouch(Math.max(0, Math.min(1, Number(s.crouch) || 0)));
+    model.setIdle(Number(s.time) || 0);
+    model.setWalk(phase, dead > 0 ? 0 : Math.min(1, speed / 5));
+    model.setDead(dead);
+    if (model.arms) {
+      const sw = Math.max(0, Math.min(1, Number(s.swing) || 0));
+      model.arms.rotation.x = (Number(s.pitch) || 0) - Math.sin(sw * Math.PI) * 0.8;
+    }
+  };
+  return model;
 }

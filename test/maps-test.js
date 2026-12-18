@@ -2,6 +2,7 @@
 import { MAPS, loadMap, BOXES, SPAWNS, SITES, BUY_ZONES, WORLD } from '../shared/map.js';
 import { isFree, movePlayer, simulateThrow, onIce } from '../shared/physics.js';
 import { PLAYER } from '../shared/constants.js';
+import * as nav from './nav.js';
 
 let failures = 0;
 function check(cond, label) {
@@ -84,6 +85,30 @@ for (const id of Object.keys(MAPS)) {
     const allOk = SPAWNS[t].every((p) => { const [a, b] = cellOf(g, p.x, p.z); return seen[a * g.n + b]; });
     check(allOk, `všech 10 spawnů ${t} je propojených`);
   }
+  // ---- víceúrovňová navigace (chůze, schody, krčení, výskok) ----
+  const N = nav.buildNav();
+  const st = (t) => nav.stateAt(N, SPAWNS[t][0].x, SPAWNS[t][0].z, 0);
+  const dist = {};
+  for (const t of ['E', 'K']) dist[t] = nav.distances(N, st(t), PLAYER.height, false);
+  const distCrouch = nav.distances(N, st('K'), PLAYER.crouchHeight, false);
+  const distJump = nav.distances(N, st('K'), PLAYER.height, true);
+  const tr = nav.traps(N, st('K'));
+  check(tr.bad.length === 0, `nikde nelze uvíznout (pasti: ${tr.bad.length})`);
+  check(BOXES.length <= 450, `počet kvádrů v limitu (${BOXES.length} ≤ 450)`);
+  const outside = BOXES.filter((b) => b.min[0] < -WORLD.half - 1.01 || b.max[0] > WORLD.half + 1.01 || b.min[2] < -WORLD.half - 1.01 || b.max[2] > WORLD.half + 1.01);
+  check(outside.length === 0, 'všechny kvádry leží uvnitř mapy');
+  for (const cp of MAPS[id].checkpoints || []) {
+    const s = nav.stateAt(N, cp.x, cp.z, cp.y, 0.45);
+    const d = s < 0 ? Infinity : cp.crouch ? distCrouch[s] : cp.jump ? distJump[s] : dist.K[s];
+    const how = cp.crouch ? 'v předklonu' : cp.jump ? 's výskokem' : 'pěšky';
+    check(d < Infinity, `dosažitelné ${how}: ${cp.name} (y=${cp.y}, ${d < Infinity ? d.toFixed(0) + ' m' : 'NE'})`);
+  }
+  const dd = {};
+  for (const t of ['E', 'K']) for (const nm of ['A', 'B']) dd[t + nm] = nav.distToSite(N, dist[t], SITES[nm]);
+  console.log(`  vzdálenosti ke stanovištím: K→A ${dd.KA.toFixed(0)} m, K→B ${dd.KB.toFixed(0)} m, E→A ${dd.EA.toFixed(0)} m, E→B ${dd.EB.toFixed(0)} m`);
+  check(Math.abs(dd.KA - dd.KB) / Math.min(dd.KA, dd.KB) < 0.2, 'útočníci to mají na A i B podobně daleko (do 20 %)');
+  check(dd.EA < dd.KA && dd.EB < dd.KB, 'obránci jsou na stanovištích dřív než útočníci');
+
   // let granátu ze spawnu
   const s = SPAWNS.E[0];
   const r = simulateThrow([s.x, 1.62, s.z], [0, 0.3, 0.954], 'far', [0, 0, 0], 3);
@@ -91,17 +116,23 @@ for (const id of Object.keys(MAPS)) {
   check(ok, `granát dopadne uvnitř mapy (${r.end.map((v) => v.toFixed(1)).join(', ')})`);
 }
 
-// schody na ochoz v dílně
+// schody na ochoz výrobní haly v dílně (fyzika hráče, ne jen navigace)
 loadMap('dilna');
-const p = { x: -3.5, y: 0, z: -1 };
+const p = { x: -3.6, y: 0, z: 10.3 };
 let ground = true;
-for (let i = 0; i < 200; i++) {
+for (let i = 0; i < 260; i++) {
   const res = movePlayer(p, PLAYER.height, -0.05, -20 * (1 / 60) * (1 / 60) * 60, 0, ground);
   ground = res.onGround;
 }
-check(p.y > 2.7 && p.x < -10, `po schodech až na ochoz (x=${p.x.toFixed(2)}, y=${p.y.toFixed(2)})`);
-// z ochozu dál ke zdi a pod ochozem lze projít
-check(isFree({ x: -13, y: 0, z: -3 }, PLAYER.radius, PLAYER.height), 'pod ochozem se dá projít');
+check(p.y > 3.8 && p.x < -12.4, `po schodech až na ochoz (x=${p.x.toFixed(2)}, y=${p.y.toFixed(2)})`);
+check(isFree({ x: -14.2, y: 0, z: -3 }, PLAYER.radius, PLAYER.height), 'pod ochozem se dá projít');
+check(!isFree({ x: -52, y: 0, z: -11 }, PLAYER.radius, PLAYER.height) && isFree({ x: -52, y: 0, z: -11 }, PLAYER.radius, PLAYER.crouchHeight), 'průduch do balírny jen v předklonu');
+
+// průchodnost dveří (vesnice): hráč projde otvorem bez kolize
+loadMap('vesnice');
+for (const [x, z, label] of [[-20, -16, 'tunel brány'], [46, -12, 'průjezd pivovaru'], [0, 2, 'led pod mostem']]) {
+  check(isFree({ x, y: 0, z }, PLAYER.radius, PLAYER.height), `volný průchod: ${label}`);
+}
 
 loadMap('jezero');
 check(onIce(0, 0, 0) && !onIce(0, 3, 0) && !onIce(40, 0, 40), 'led na jezeře je detekován');

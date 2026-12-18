@@ -95,7 +95,7 @@ try {
   check(await waitFor(() => a.snap.st === 'live', 9000, 'live'), 'kolo běží (live)');
 
   // Postavíme hráče proti sobě na volném místě a A střelí B do hlavy.
-  // Volné místo mezi radnicí a severními domy – A na z=-24, B na z=-17
+  // Volné místo na náměstí před kamenným mostem (vesnice) – A na z=-20, B na z=-13
   const place = async (c, x, z) => {
     for (let step = 0; step < 500; step++) {
       const s = c.self();
@@ -109,11 +109,11 @@ try {
   };
   const route = async (c, pts) => { for (const [x, z] of pts) await place(c, x, z); };
   await Promise.all([
-    route(a, [[2, -40], [0, -24]]),
-    route(b, [[12.2, 46], [12.2, -17], [0, -17]]),
+    route(a, [[11.5, -44], [11.5, -24], [0, -20]]),
+    route(b, [[20, 49], [47, 49], [47, -5], [6, -5], [0, -13]]),
   ]);
   await sleep(300);
-  check(Math.abs(a.self().z + 24) < 0.2 && Math.abs(b.self().z + 17) < 0.2, `pozice nastaveny (A z=${a.self().z}, B z=${b.self().z})`);
+  check(Math.abs(a.self().z + 20) < 0.2 && Math.abs(b.self().z + 13) < 0.2, `pozice nastaveny (A z=${a.self().z}, B z=${b.self().z})`);
 
   // anti-teleport
   const before = a.me.tp;
@@ -121,7 +121,7 @@ try {
   await waitFor(() => a.me.tp !== before, 1500);
   check(a.me.tp !== before && Math.abs(a.self().x) < 0.5, 'teleport odmítnut, hráč vrácen');
 
-  // Hlava B: oko A na y=1.62, hlava B na y=1.6, vzdálenost 6 m ve směru +z
+  // Hlava B: oko A na y=1.62, hlava B na y=1.6, vzdálenost 7 m ve směru +z
   const head = (dy) => { const d = [0, dy, 7]; const l = Math.hypot(...d); return d.map((v) => v / l); };
   a.send({ t: 'switch', w: 'magnum' });
   await sleep(350);

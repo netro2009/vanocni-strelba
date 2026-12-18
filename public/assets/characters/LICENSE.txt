@@ -1,0 +1,22 @@
+Character assets – licence / původ
+==================================
+
+base_male.glb
+  "Universal Base Characters" (Superhero Male) by Quaternius – https://quaternius.com
+  Licence: CC0 1.0 Universal (public domain) – https://creativecommons.org/publicdomain/zero/1.0/
+  Obtained from: https://github.com/Opsykmedia/krachtlog-assets (file Male.glb; textures
+  resized there to 1024 px WebP). That repository ships Quaternius' original licence text:
+  "standard FREE version of the Universal Base Characters Kit ... License: CC0 1.0 Universal".
+  Unmodified copy; the game "dresses" the body procedurally at runtime (public/js/models.js).
+
+anims.glb
+  "Universal Animation Library" by Quaternius – https://quaternius.itch.io/universal-animation-library
+  Licence: CC0 1.0 Universal (public domain) – https://creativecommons.org/publicdomain/zero/1.0/
+  Obtained from: https://github.com/Dallolz/moorfall-assets (animations/UAL1.glb, repo LICENSE.md:
+  CC0 1.0, Quaternius) – also mirrored at https://github.com/J-Ponzo/gltf-universal-animation-library
+  (README + CC0 LICENSE, "created by @Quaternius").
+  This file is a subset: 7 clips (Idle_Loop, Walk_Loop, Jog_Fwd_Loop, Sprint_Loop, Crouch_Idle_Loop,
+  Crouch_Fwd_Loop, Death01), skeleton only (no mesh), finger tracks removed.
+
+CC0 requires no attribution; credit is given voluntarily:
+  Characters and animations: Quaternius (quaternius.com), CC0.

@@ -46,9 +46,9 @@ Hráči si mapu vybírají hlasováním (klávesa **N** nebo *Menu → Mapa*). B
 
 | Mapa | Velikost | Popis |
 |---|---|---|
-| Zasněžená vesnice | 128 × 128 m | radnice, vánoční trh, kostel a kluziště; vyvážená pro všechny zbraně |
-| Santova dílna | 116 × 116 m | výrobní hala s pásy a ochozem, sklady a kontejnery; boj na krátkou vzdálenost |
-| Zamrzlé jezero | 124 × 124 m | kluzký led, rybářské boudy, chata a lodenice pod polární září; ráj odstřelovačů |
+| Zasněžená vesnice | 128 × 128 m | staré město se zamrzlým kanálem a mosty, brána s tunelem a patrem, hostinec, pekárna se střešní terasou, kostel s hřbitovem (A), pivovar s pavlačí (B) |
+| Santova dílna | 116 × 116 m | výrobní hala s ochozy a lávkou, sklad s bludištěm regálů, průduch v předklonu, balírna s galerií (A), hangár s kanceláří v patře (B), nádraží; boj na krátkou vzdálenost |
+| Zamrzlé jezero | 124 × 124 m | jezero v kotlině, skalní hřbet s jeskyní, vyhlídkový kopec, hájovna, patrová chata s verandou (A), lodenice s molem (B); dlouhé průhledy s krytem |
 
 Na ledu to klouže: rozjezd i brzdění trvají déle.
 
@@ -88,7 +88,7 @@ Všechny klávesy jdou změnit v *Esc → Klávesy*. **H** ve hře ukáže nebo 
 | Shift (držet) | sprint: rychlejší běh dopředu (8,4 m/s místo 6). Spotřebovává výdrž (asi 4,5 s) a během sprintu nejde střílet. |
 | X (držet) | tichá chůze (nejsou slyšet kroky) |
 | Levé tlačítko | střelba / rychlý úder / dlouhý hod granátem |
-| Pravé tlačítko | zaměřovač / silný úder / krátký hod |
+| Pravé tlačítko (držet) | míření přes mířidla u všech střelných zbraní (přiblížení, menší rozptyl a zpětný ráz, pomalejší chůze), u odstřelovačky optika, u hůlky silný úder, u granátu krátký hod. V nastavení lze přepnout na míření přepínáním. |
 | R | přebít |
 | 1 / 2 / 3, Q, kolečko | výběr zbraně |
 | 4 nebo G | granáty (opakovaným stiskem další druh) |
@@ -106,14 +106,17 @@ Hra se sama přepne na dotykové ovládání (vynutit jde adresou `?touch=1`). H
 - Levý palec: pohyb (joystick se objeví tam, kam položíš prst; malé vychýlení = tichá chůze, úplně dopředu = sprint)
 - Tah pravou polovinou obrazovky: rozhlížení
 - 🔥 střelba (při držení jde i mířit), ⤒ skok, ⤓ podřep, ↻ přebít, 🔀 další zbraň, 💣 granáty
-- 🎯 zaměřit / silný úder / přepnout krátký a daleký hod, ✋ bomba, 🛒 obchod, 📋 skóre, 💬 chat, ☰ menu
+- 🎯 mířit (zapnout/vypnout) / silný úder / přepnout krátký a daleký hod, ✋ bomba, 🛒 obchod, 📋 skóre, 💬 chat, ☰ menu
 
 Na slabších telefonech nastav v menu kvalitu grafiky na *Nízká* (na dotykových zařízeních je výchozí).
 
 ## Technické poznámky
 - Server (`server.js`) rozhoduje o zásazích, penězích, kolech, granátech i bombě. Zásahy počítá s kompenzací zpoždění, takže střelba sedí i s pingem.
 - Fyzika (pohyb, schody, granáty) je ve sdíleném kódu v `shared/`, takže náhled hodu v prohlížeči přesně odpovídá tomu, co spočítá server.
-- Grafika běží na Three.js: PBR materiály, měkké stíny, tone mapping a na vysoké kvalitě i záře (bloom). Zvuky se generují za běhu, žádné externí soubory se nestahují.
+- Grafika běží na Three.js: PBR materiály, měkké stíny, tone mapping a na vysoké kvalitě i záře (bloom).
+- Postavy jsou skutečné lidské modely s kostrou a animacemi (chůze, běh, sprint, podřep, smrt), na které hra za běhu „ušije“ kostýmy skřítků a krampusů. Zbraň drží obouruč a míří tam, kam se hráč dívá.
+- Zvuky zbraní se syntetizují za běhu (WebAudio): třesk, tlaková vlna, mechanika závěru, nábojnice, ozvěna podle vzdálenosti a zpoždění podle rychlosti zvuku. Žádné zvukové soubory se nestahují.
 - Mapy jsou v `shared/maps/`. Novou mapu přidáš souborem a zápisem v `shared/map.js`.
 - Max. 20 hráčů na server.
+- Postavy a animace: Quaternius (quaternius.com), licence CC0 – viz `public/assets/characters/LICENSE.txt`.
 - Testy: `npm test` (průchodnost map, připojení, nákup, zásah do hlavy, kola, granáty, kouř, prskavka, hlasování o mapě, bomba).

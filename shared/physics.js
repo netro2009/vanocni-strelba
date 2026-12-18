@@ -38,7 +38,8 @@ export function raySphere(o, d, c, r, maxT = Infinity) {
 }
 
 // Nejbližší zásah zdi/země. Vrací { t, n, hit }.
-export function raycastWorld(o, d, maxT = 300) {
+// Kvádry s příznakem `nr` (průhledné zábradlí) kulky a výhled propouští; all = true je započítá také.
+export function raycastWorld(o, d, maxT = 300, all = false) {
   let best = maxT;
   let normal = null;
   if (d[1] < -1e-9) {
@@ -47,6 +48,7 @@ export function raycastWorld(o, d, maxT = 300) {
   }
   for (let i = 0; i < BOXES.length; i++) {
     const b = BOXES[i];
+    if (b.nr && !all) continue;
     const t = rayAABB(o, d, b, best);
     if (t < best) {
       best = t;
@@ -169,7 +171,7 @@ export const NADE_R = 0.1;
 
 // Počáteční poloha a rychlost granátu. o = oko, d = jednotkový směr, power = 'far' | 'near', vel = rychlost hráče.
 export function throwStart(o, d, power, vel) {
-  const wall = raycastWorld(o, d, 0.8);
+  const wall = raycastWorld(o, d, 0.8, true);
   const s = Math.max(0, Math.min(0.6, wall.t - 0.3));
   const speed = power === 'near' ? THROW.near : THROW.far;
   let vx = 0, vy = 0, vz = 0;

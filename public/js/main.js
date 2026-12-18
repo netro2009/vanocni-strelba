@@ -8,7 +8,7 @@ import { PLAYER, WEAPONS, TEAMS, SHOP, ROUND, NADES } from '/shared/constants.js
 import { MAPS, WORLD, loadMap, DEFAULT_MAP } from '/shared/map.js';
 import { movePlayer, isFree, raycastWorld, lineOfSight, onIce, simulateThrow, raySphere } from '/shared/physics.js';
 import { buildWorld, DOT_TEX } from './world.js';
-import { makePlayerModel, makeWeaponModel, makeViewHands, makeNameTag } from './models.js';
+import { makePlayerModel, makeWeaponModel, makeViewHands, makeNameTag, preloadCharacters } from './models.js';
 import { isTouchDevice, createTouchControls } from './touch.js';
 import { openLocker, closeLocker } from './locker.js';
 import { settings, saveSetting, resetBinds, actionsFor, keyName, kbd } from './settings.js';
@@ -105,6 +105,7 @@ const S = {
   waitingBind: null, helpOverride: null,
   stamina: 1, sprinting: false, sprintAmt: 0, lastSprint: 0, exhausted: false, touchSprintT: 0,
   lastBuyKey: '', lastMapKey: '',
+  ads: false, adsAmt: 0, // míření mířidly (pravé tlačítko) u zbraní bez optiky
 };
 
 // ---------------------------------------------------------------- pohledová zbraň a ruce
@@ -115,6 +116,10 @@ viewModel.position.copy(VM_BASE);
 viewModel.scale.setScalar(0.7);
 let vmWeapon = null, vmWeaponKey = '', vmHands = null, vmHandsKey = '';
 let vmKick = 0, vmSwing = 0, vmHeavy = 0;
+// poloha mířidel zbraně v souřadnicích pohledové skupiny (pro míření přes mířidla)
+const vmSight = new THREE.Vector3(0, 0.05, 0);
+const ADS_ZOOM = { pistol: 0.82, magnum: 0.78, smg: 0.8, shotgun: 0.86, rifle: 0.7 };
+function canAds(w) { return !!(w && w.type === 'gun' && !w.scope); }
 
 function disposeModel(m) { try { if (m && m.dispose) m.dispose(); } catch (err) { console.error(err); } }
 
@@ -125,6 +130,11 @@ function setViewWeapon(key) {
   if (vmWeapon) { viewModel.remove(vmWeapon.group); disposeModel(vmWeapon); }
   vmWeapon = makeWeaponModel(key, wrap, { view: true, lite: settings.quality === 'low' });
   vmWeaponKey = id;
+  try {
+    vmWeapon.group.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(vmWeapon.group);
+    if (!box.isEmpty()) vmSight.set((box.min.x + box.max.x) / 2, box.max.y, 0);
+  } catch (err) { vmSight.set(0, 0.05, 0); }
   viewModel.add(vmWeapon.group);
 }
 function setViewHands() {
@@ -419,7 +429,7 @@ function onMessage(m) {
       if (m.v === S.id) {
         S.deathTime = performance.now();
         S.nadeHold = null;
-        S.scoped = false;
+        S.scoped = false; S.ads = false;
         hud.centerMsg(k && k.i !== S.id ? `Vyřadil tě ${k.n}` : 'Padl jsi', 'k', 2500);
       } else if (m.k === S.id && v) {
         hud.notice(`Vyřadil jsi hráče ${v.n}${m.h ? ' – střelou do hlavy! 🎯' : ''}`);
@@ -522,7 +532,7 @@ function onSnap(s, me) {
     setViewWeapon(S.current);
     S.spectate = null;
     S.pending = [];
-    S.scoped = false;
+    S.scoped = false; S.ads = false;
     S.nadeHold = null;
     S.burst = 0;
     S.stamina = 1; S.exhausted = false; S.sprinting = false;
@@ -533,10 +543,10 @@ function onSnap(s, me) {
   if (S.alive && me.cur !== S.current && now - S.switchAt > 400) {
     S.current = me.cur;
     setViewWeapon(S.current);
-    S.scoped = false;
+    S.scoped = false; S.ads = false;
     S.nadeHold = null;
   }
-  if (me.rl > 0 && !S.reloading) sfx.reload();
+  if (me.rl > 0 && !S.reloading) (sfx.reloadFor ? sfx.reloadFor(S.current) : sfx.reload());
   S.reloading = me.rl;
 }
 
@@ -572,7 +582,7 @@ function switchWeapon(key) {
   S.lastWeapon = S.current;
   S.current = key;
   S.switchAt = performance.now();
-  S.scoped = false;
+  S.scoped = false; S.ads = false;
   S.nadeHold = null;
   S.burst = 0;
   S.nextFire = Math.max(S.nextFire, performance.now() + 200);
@@ -696,7 +706,9 @@ document.addEventListener('pointerlockchange', () => {
 
 function lookScale() {
   const w = WEAPONS[S.current];
-  return S.scoped && w && w.scope ? 0.3 : 1;
+  if (S.scoped && w && w.scope) return 0.3;
+  // při míření se citlivost zmenší úměrně přiblížení, aby se mířilo přesněji
+  return 1 - (1 - (ADS_ZOOM[S.current] || 1)) * S.adsAmt;
 }
 document.addEventListener('mousemove', (e) => {
   if (document.pointerLockElement !== canvas) return;
@@ -725,6 +737,7 @@ document.addEventListener('mouseup', (e) => {
   if (e.button === 2) {
     S.rightDown = false;
     if (S.nadeHold === 'near') throwNade('near');
+    if (!TOUCH && !settings.adsToggle) S.ads = false;
   }
 });
 document.addEventListener('contextmenu', (e) => e.preventDefault());
@@ -738,6 +751,7 @@ function altPress() {
   const w = WEAPONS[S.current];
   if (!w) return;
   if (w.scope) { S.scoped = !S.scoped; S.rescopeAt = 0; }
+  else if (canAds(w)) S.ads = (TOUCH || settings.adsToggle) ? !S.ads : true;
   else if (w.type === 'melee') S.altQueued = true;
   else if (w.type === 'nade') {
     if (TOUCH) S.touchNear = !S.touchNear;
@@ -794,6 +808,7 @@ function updateTouchContext() {
       Math.hypot(S.pos.x - S.last.bomb.x, S.pos.y - S.last.bomb.y, S.pos.z - S.last.bomb.z) < 2.5) useLabel = 'Zneškodnit';
   let altLabel = 'Zaměřit', scope = false;
   if (w && w.scope) { scope = true; altLabel = S.scoped ? 'Zrušit' : 'Zaměřit'; }
+  else if (canAds(w)) { scope = true; altLabel = S.ads ? 'Zrušit' : 'Mířit'; }
   else if (w && w.type === 'melee') { scope = true; altLabel = 'Silný úder'; }
   else if (w && w.type === 'nade') { scope = true; altLabel = S.touchNear ? 'Krátký hod' : 'Daleký hod'; }
   touch.setContext({
@@ -998,6 +1013,7 @@ function syncSettingsUi() {
   $('quality').value = settings.quality;
   $('invert').checked = !!settings.invertY;
   $('ctoggle').checked = !!settings.crouchToggle;
+  $('adstoggle').checked = !!settings.adsToggle;
   $('hints').checked = !!settings.showHints;
   $('fpsbox').checked = !!settings.showFps;
 }
@@ -1016,6 +1032,7 @@ $('quality').addEventListener('change', () => {
   rebuildWorld();
 });
 $('invert').addEventListener('change', () => { settings.invertY = $('invert').checked; saveSetting('invertY'); });
+$('adstoggle').addEventListener('change', () => { settings.adsToggle = $('adstoggle').checked; saveSetting('adsToggle'); S.ads = false; });
 $('ctoggle').addEventListener('change', () => { settings.crouchToggle = $('ctoggle').checked; saveSetting('crouchToggle'); S.crouchWant = false; });
 $('hints').addEventListener('change', () => { settings.showHints = $('hints').checked; saveSetting('showHints'); applyHintVisibility(); });
 $('fpsbox').addEventListener('change', () => { settings.showFps = $('fpsbox').checked; saveSetting('showFps'); applyHintVisibility(); });
@@ -1068,7 +1085,7 @@ function updateMovement(dt) {
   }
   const firingNow = S.mouseDown || (touch && touch.state.fire) || !!S.nadeHold;
   if (S.exhausted && S.stamina > 0.3) S.exhausted = false;
-  const sprintWanted = (held('sprint') || touchSprint) && fz < -0.3 && !S.crouch && !S.scoped && !walking && !firingNow && !(me && me.plant > 0);
+  const sprintWanted = (held('sprint') || touchSprint) && fz < -0.3 && !S.crouch && !S.scoped && !S.ads && !walking && !firingNow && !(me && me.plant > 0);
   S.sprinting = sprintWanted && !S.exhausted && S.stamina > 0 && (S.onGround || S.sprinting);
   if (S.sprinting) {
     S.lastSprint = now;
@@ -1081,6 +1098,7 @@ function updateMovement(dt) {
   let speed = S.crouch ? PLAYER.crouchSpeed : walking ? PLAYER.walkSpeed : S.sprinting ? PLAYER.sprintSpeed : PLAYER.runSpeed;
   speed *= w.speedMul || 1;
   if (S.scoped) speed *= 0.6;
+  else speed *= 1 - 0.3 * S.adsAmt;
   const len = Math.hypot(fx, fz);
   let wx = 0, wz = 0;
   if (len > 0) {
@@ -1151,9 +1169,12 @@ function predictedAmmo() {
 function currentSpread(w) {
   let base = w.spread;
   if (w.scope && S.scoped) base = w.scopedSpread;
+  const a = canAds(w) ? S.adsAmt : 0;
+  // míření přes mířidla: menší rozptyl (brokovnice méně, broky se rozptylují vždy)
+  if (a) base *= 1 - a * (S.current === 'shotgun' ? 0.3 : 0.6);
   const hs = Math.hypot(S.vel.x, S.vel.z);
   const moveFrac = Math.min(1, hs / PLAYER.runSpeed);
-  let s = base + w.moveSpread * moveFrac * moveFrac;
+  let s = base + w.moveSpread * moveFrac * moveFrac * (1 - 0.35 * a);
   if (!S.onGround) s += 0.08;
   if (S.crouch) s *= 0.75;
   return s + S.spray;
@@ -1239,9 +1260,10 @@ function tryShoot() {
   sfx.shot(S.current, null);
   // zpětný ráz: první rány míří nahoru, delší dávka se vlní do stran
   const n = S.burst++;
-  const climb = w.recoil * (n < 6 ? 1 + n * 0.12 : 1.5);
+  const adsK = 1 - 0.25 * S.adsAmt;
+  const climb = w.recoil * (n < 6 ? 1 + n * 0.12 : 1.5) * adsK;
   S.punch += climb * (0.9 + Math.random() * 0.2);
-  S.punchYaw += (n > 3 ? Math.sin(n * 0.7) * 0.8 : (Math.random() - 0.5) * 0.4) * w.recoil;
+  S.punchYaw += (n > 3 ? Math.sin(n * 0.7) * 0.8 : (Math.random() - 0.5) * 0.4) * w.recoil * adsK;
   S.spray = Math.min(0.06, S.spray + w.recoil * 0.4);
   vmKick = 1;
   muzzleLight.intensity = 8;
@@ -1285,6 +1307,7 @@ function lerpAngle(a, b, t) {
 }
 
 const tmpV = new THREE.Vector3();
+const tmpV2 = new THREE.Vector3();
 function updateRemotes(dt) {
   if (!S.last || S.snaps.length === 0) return;
   const renderT = serverNow() - INTERP_DELAY;
@@ -1312,19 +1335,24 @@ function updateRemotes(dt) {
     const root = r.model.root;
     root.position.set(nx, ny, nz);
     root.rotation.y = r.yaw;
-    if (r.model.arms) r.model.arms.rotation.x = pitch;
+    const anim = typeof r.model.animate === 'function';
+    if (!anim && r.model.arms) r.model.arms.rotation.x = pitch;
     const crouchTarget = pa.c ? PLAYER.crouchHeight / PLAYER.height : 1;
     r.crouch += (crouchTarget - r.crouch) * Math.min(1, dt * 12);
     const cr = PLAYER.crouchHeight / PLAYER.height;
-    if (r.model.setCrouch) r.model.setCrouch(Math.max(0, Math.min(1, (1 - r.crouch) / (1 - cr))));
-    else if (r.model.body) r.model.body.scale.y = r.crouch;
-    if (r.model.setIdle) r.model.setIdle(performance.now() / 1000 + p.i * 0.37);
+    const crouchF = Math.max(0, Math.min(1, (1 - r.crouch) / (1 - cr)));
+    if (!anim) {
+      if (r.model.setCrouch) r.model.setCrouch(crouchF);
+      else if (r.model.body) r.model.body.scale.y = r.crouch;
+      if (r.model.setIdle) r.model.setIdle(performance.now() / 1000 + p.i * 0.37);
+    }
     const wkey = p.w + ':' + (p.wr || 'factory');
     if (wkey !== r.wkey) { r.wkey = wkey; r.model.setWeapon(p.w, p.wr || 'factory'); }
     if (r.model.bomb) r.model.bomb.visible = !!p.b;
     const speed = moved / Math.max(dt, 0.001);
+    r.spd = (r.spd || 0) + (Math.min(12, speed) - (r.spd || 0)) * Math.min(1, dt * 10);
     r.walk += speed * dt * 2.2;
-    if (r.model.setWalk) r.model.setWalk(r.walk, alive ? Math.min(1, speed / 5) : 0);
+    if (!anim && r.model.setWalk) r.model.setWalk(r.walk, alive ? Math.min(1, speed / 5) : 0);
     if (alive && speed > 4 && Math.abs(dy) < 0.02) {
       r.stepAcc += speed * dt;
       if (r.stepAcc > 2.2) { r.stepAcc = 0; sfx.step(r.pos, 0.35); }
@@ -1332,7 +1360,8 @@ function updateRemotes(dt) {
     if (!alive && r.alive) r.deadT = 0;
     if (!alive) {
       r.deadT += dt;
-      if (r.model.setDead) r.model.setDead(Math.min(1, r.deadT * 1.6));
+      if (anim) { /* animace smrti řeší animate() */ }
+      else if (r.model.setDead) r.model.setDead(Math.min(1, r.deadT * 1.6));
       else {
         root.rotation.x = -Math.min(1, r.deadT * 3) * Math.PI / 2 * 0.95;
         root.position.y = ny + 0.2;
@@ -1341,12 +1370,22 @@ function updateRemotes(dt) {
     } else {
       root.rotation.x = 0;
       root.visible = true;
-      if (r.deadT > 0) { r.deadT = 0; if (r.model.setDead) r.model.setDead(0); }
+      if (r.deadT > 0) { r.deadT = 0; if (!anim && r.model.setDead) r.model.setDead(0); }
     }
     r.alive = alive;
     r.tag.visible = alive && !!S.team && p.tm === S.team;
     if (S.spectate === p.i && !S.alive) root.visible = false;
-    if (r.swing > 0 && r.model.arms) { r.swing -= dt; r.model.arms.rotation.x -= Math.sin(r.swing * 10) * 0.8; }
+    if (anim) {
+      if (r.swing > 0) r.swing = Math.max(0, r.swing - dt);
+      r.model.animate(dt, {
+        speed: alive ? r.spd : 0,
+        crouch: crouchF,
+        pitch,
+        dead: alive ? 0 : Math.min(1, r.deadT * 1.6),
+        swing: Math.min(1, r.swing / 0.3),
+        time: performance.now() / 1000 + p.i * 0.37,
+      });
+    } else if (r.swing > 0 && r.model.arms) { r.swing -= dt; r.model.arms.rotation.x -= Math.sin(r.swing * 10) * 0.8; }
     const muzzle = r.model.muzzle;
     if (r.flash > 0 && muzzle) {
       r.flash -= dt;
@@ -1458,13 +1497,15 @@ function updateCamera() {
     }
   }
   const scoped = S.alive && S.scoped && WEAPONS[S.current] && WEAPONS[S.current].scope;
-  const targetFov = scoped ? 20 : settings.fov + (S.alive ? S.sprintAmt * 6 : 0);
+  const zoom = 1 - (1 - (ADS_ZOOM[S.current] || 1)) * S.adsAmt;
+  const targetFov = scoped ? 20 : (settings.fov + (S.alive ? S.sprintAmt * 6 : 0)) * (S.alive ? zoom : 1);
   if (Math.abs(camera.fov - targetFov) > 0.05) {
     camera.fov = targetFov;
     camera.updateProjectionMatrix();
   }
   hud.el.scope.classList.toggle('hidden', !scoped);
   hud.el.crosshair.style.visibility = scoped || !S.alive || NADES.includes(S.current) && S.nadeHold ? 'hidden' : 'visible';
+  hud.el.crosshair.classList.toggle('ads', S.alive && S.adsAmt > 0.55);
   if (S.alive) {
     // rozevření zaměřovače podle rozptylu
     const w = WEAPONS[S.current];
@@ -1482,13 +1523,21 @@ function updateViewModel(dt, time) {
   vmSwing = Math.max(0, vmSwing - dt);
   const reloading = S.me && S.me.rl > 0;
   const aimingNade = S.nadeHold ? 1 : 0;
+  // míření: zbraň se plynule přesune do středu, mířidla na osu pohledu
+  const wNow = WEAPONS[S.current];
+  const adsWant = S.alive && S.ads && canAds(wNow) && !reloading && !S.sprinting && !(S.me && (S.me.plant > 0 || S.me.defuse > 0));
+  S.adsAmt += ((adsWant ? 1 : 0) - S.adsAmt) * Math.min(1, dt * 14);
+  if (S.adsAmt < 0.001) S.adsAmt = 0;
+  const ad = S.adsAmt, sc = viewModel.scale.x;
+  const adsPos = tmpV2.set(-vmSight.x * sc, -vmSight.y * sc - 0.004, VM_BASE.z - 0.04);
+  const bobK = 1 - 0.8 * ad;
   viewModel.position.set(
-    VM_BASE.x + Math.sin(time * (9 + sa * 3)) * 0.012 * bob - sa * 0.05,
-    VM_BASE.y + Math.abs(Math.cos(time * (9 + sa * 3))) * 0.012 * bob - vmSwing * 0.4 + (reloading ? -0.12 : 0) + aimingNade * 0.05 - sa * 0.07,
-    VM_BASE.z + vmKick * 0.06 + aimingNade * 0.08 + sa * 0.04,
+    VM_BASE.x + (adsPos.x - VM_BASE.x) * ad + Math.sin(time * (9 + sa * 3)) * 0.012 * bob * bobK - sa * 0.05,
+    VM_BASE.y + (adsPos.y - VM_BASE.y) * ad + Math.abs(Math.cos(time * (9 + sa * 3))) * 0.012 * bob * bobK - vmSwing * 0.4 + (reloading ? -0.12 : 0) + aimingNade * 0.05 - sa * 0.07,
+    VM_BASE.z + (adsPos.z - VM_BASE.z) * ad + vmKick * (0.06 - 0.03 * ad) + aimingNade * 0.08 + sa * 0.04,
   );
   const knifeRot = S.current === 'knife' ? (vmHeavy ? -vmSwing * 4 : -vmSwing * 3) : 0;
-  viewModel.rotation.set(vmKick * 0.15 + knifeRot - aimingNade * 0.5 - sa * 0.35, sa * 0.6, (reloading ? 0.35 : 0) + sa * 0.25);
+  viewModel.rotation.set(vmKick * (0.15 - 0.1 * ad) + knifeRot - aimingNade * 0.5 - sa * 0.35, sa * 0.6, (reloading ? 0.35 : 0) + sa * 0.25);
   if (vmSwing <= 0) vmHeavy = 0;
   muzzleLight.intensity = Math.max(0, muzzleLight.intensity - dt * 90);
   flashSprite.material.opacity = Math.max(0, flashSprite.material.opacity - dt * 25);
@@ -1537,6 +1586,7 @@ function updateHud() {
     const L = TOUCH ? '' : '<kbd>LTM</kbd> ', R = TOUCH ? '' : '<kbd>PTM</kbd> ';
     if (w && w.type === 'gun' && ammo.mag === 0 && ammo.res > 0 && !me.rl) prompts.push(`${TOUCH ? '↻' : K('reload')}přebít`);
     if (w && w.scope) prompts.push(`${TOUCH ? '🎯' : R}${S.scoped ? 'zrušit zaměření' : 'zaměřovač'}`);
+    else if (canAds(w)) prompts.push(`${TOUCH ? '🎯' : R}${S.ads ? (TOUCH || settings.adsToggle ? 'přestat mířit' : 'mířit (drž)') : (TOUCH || settings.adsToggle ? 'mířit' : 'mířit (drž)')}`);
     if (w && w.type === 'melee') prompts.push(`${L}rychlý úder · ${TOUCH ? '🗡️ ' : R}silný úder (do zad ×${w.backstabMult})`);
     if (w && w.type === 'nade') {
       prompts.push(TOUCH ? `drž 🎯 a pusť = hod (${S.touchNear ? 'krátký' : 'daleký'}) · přepnout vzdálenost: tlačítko vlevo`
@@ -1622,8 +1672,17 @@ function frame() {
 setMap(DEFAULT_MAP);
 camera.position.set(0, 25, 50);
 camera.lookAt(0, 0, 0);
-connect();
 frame();
+// postavy (kostra + animace) se načtou před připojením; při chybě zůstanou jednodušší modely
+connect();
+// postavy (kostra + animace) se načítají na pozadí; do té doby se kreslí jednodušší modely,
+// po načtení se všechny postavy i ruce přestaví
+preloadCharacters().catch(() => false).then((ok) => {
+  if (!ok) return;
+  vmHandsKey = '';
+  setViewHands();
+  for (const [id, r] of S.remotes) { destroyRemote(r); S.remotes.delete(id); }
+});
 
 // pro ladění v konzoli a testy
 window.__game = { S, send, settings, switchWeapon, throwNade, openOverlay, closeOverlay, pressAction };

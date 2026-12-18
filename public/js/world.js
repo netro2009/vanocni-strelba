@@ -69,7 +69,7 @@ const QUALITY = {
 // rozměr jednoho opakování textury v metrech
 const TILE = {
   snow: 5, snowPacked: 2.2, brick: 2, stone: 3, plaster: 3, clapboard: 2.4, planks: 2, fence: 2.4, roof: 2,
-  concrete: 8, rock: 2.5, corrugated: 2, ice: 7, bark: 1.6, metal: 2, rubber: 1.5,
+  concrete: 8, rock: 2.5, corrugated: 2, ice: 7, bark: 1.6, metal: 2, rubber: 1.5, concreteW: 4,
 };
 
 // ================================================================== procedurální textury
@@ -419,16 +419,16 @@ const GEN = {
     noiseOverlay(c, N('hi'), 0.3);
     return { c, h: hc, ns: 3, blur: 1 };
   },
-  concrete(S, N, rnd) {
+  concrete(S, N, rnd, snowy = 1) {
     const lo = N('lo'), mid = N('mid'), hi = N('hi'), big = N('big');
     const half = S / 2, jw = Math.max(1, S / 256);
-    const snowAt = (i) => smooth(0.5, 0.62, big[i] * 0.7 + lo[i] * 0.3);
+    const snowAt = (i) => snowy * smooth(0.5, 0.62, big[i] * 0.7 + lo[i] * 0.3);
     const c = pixelCanvas(S, (i, x, y, o) => {
       let v = 0.42 + (mid[i] - 0.5) * 0.12 + (hi[i] - 0.5) * 0.1 - smooth(0.7, 0.95, lo[i]) * 0.12;
       const joint = (x % half) < jw || (y % half) < jw;
       if (joint) v *= 0.45;
       let r = v, gg = v * 1.0, b = v * 1.03;
-      const s = Math.max(snowAt(i), joint ? 0.35 * smooth(0.3, 0.6, lo[i]) : 0);
+      const s = Math.max(snowAt(i), joint ? snowy * 0.35 * smooth(0.3, 0.6, lo[i]) : 0);
       r = r + (0.86 - r) * s; gg = gg + (0.9 - gg) * s; b = b + (0.95 - b) * s;
       o[0] = r; o[1] = gg; o[2] = b;
     });
@@ -446,6 +446,8 @@ const GEN = {
     });
     return { c, h, ns: 2.5, blur: 1 };
   },
+  // čistý beton bez sněhu (interiéry, stropy, zdi)
+  concreteIn(S, N, rnd) { return GEN.concrete(S, N, rnd, 0); },
   rock(S, N, rnd) {
     const lo = N('lo'), mid = N('mid'), hi = N('hi');
     const c = pixelCanvas(S, (i, x, y, o) => {
@@ -886,6 +888,7 @@ const MDEF = {
   bark: { t: 'bark', c: 0xffffff, r: 0.92, ns: 1, vc: true },
   logEnd: { t: 'logEnd', c: 0xffffff, r: 0.9 },
   concrete: { t: 'concrete', c: 0xffffff, r: 0.9, ns: 0.8, cast: false },
+  concreteWall: { t: 'concreteIn', c: 0xffffff, r: 0.9, ns: 0.8, vc: true },
   rock: { t: 'rock', c: 0xffffff, r: 0.9, ns: 1.2, vc: true },
   corrugated: { t: 'corrugated', c: 0xffffff, r: 0.5, m: 0.45, ns: 1, vc: true },
   grate: { t: 'grate', c: 0xffffff, r: 0.45, m: 0.7, ns: 1, alphaTest: 0.5, side: THREE.DoubleSide },
@@ -1620,13 +1623,13 @@ function giftAt(ctx, M, w, h, d, color, snow = true) {
   B.add('ribbon', new THREE.SphereGeometry(s * 0.06, 8, 6), new THREE.Matrix4().multiplyMatrices(M, TRS(0, h + s * 0.03, 0)), rc);
 }
 function buildGift(ctx, b) {
-  const { w, h, d, cx, cz, y0 } = boxInfo(b);
-  giftAt(ctx, TRS(cx, y0, cz), w, h, d, b.color || '#d2302f');
+  const { w, h, d, cx, cz, y0, y1 } = boxInfo(b);
+  giftAt(ctx, TRS(cx, y0, cz), w, h, d, b.color || '#d2302f', ctx.sky(cx, cz, y1, b));
 }
 function buildCrate(ctx, b) {
   const { w, h, d, cx, cy, cz, y1 } = boxInfo(b);
   ctx.B.add('crate', boxGeo(w, h, d), TRS(cx, cy, cz));
-  ctx.B.add('snow', boxGeo(w - 0.06, 0.04, d - 0.06), TRS(cx, y1 + 0.02, cz));
+  if (ctx.sky(cx, cz, y1, b)) ctx.B.add('snow', boxGeo(w - 0.06, 0.04, d - 0.06), TRS(cx, y1 + 0.02, cz));
 }
 function buildRock(ctx, b) {
   const { w, h, d, cx, cz, y0 } = boxInfo(b);
@@ -1679,12 +1682,12 @@ function buildRock(ctx, b) {
   }
 }
 function buildContainer(ctx, b) {
-  const { w, h, d, cx, cz } = boxInfo(b);
+  const { w, h, d, cx, cz, y0 } = boxInfo(b);
   const B = ctx.B;
   const c = col(b.color || '#2f7dd2');
-  B.add('corrugated', boxGeo(w - 0.1, h - 0.16, d - 0.1, TILE.corrugated), TRS(cx, h / 2, cz), c);
+  B.add('corrugated', boxGeo(w - 0.1, h - 0.16, d - 0.1, TILE.corrugated), TRS(cx, y0 + h / 2, cz), c);
   const alongX = w >= d;
-  const F = TRS(cx, 0, cz, 0, alongX ? 0 : Math.PI / 2, 0);
+  const F = TRS(cx, y0, cz, 0, alongX ? 0 : Math.PI / 2, 0);
   const L = Math.max(w, d), T = Math.min(w, d);
   const dc = darker(c, 0.6);
   for (const y of [0.08, h - 0.08]) for (const s of [-1, 1]) B.add('paint', boxGeo(L, 0.16, 0.12), at(F, 0, y, s * (T / 2 - 0.06)), dc);
@@ -1700,16 +1703,18 @@ function buildContainer(ctx, b) {
     B.add('metal', boxGeo(0.06, 0.12, 0.08), at(F, L / 2 + 0.03, h * 0.45, z), col('#606468'));
   }
   B.add('paint', boxGeo(0.02, h - 0.3, 0.04), at(F, L / 2 - 0.02, h / 2, 0), darker(c, 0.4));
-  B.add('snow', boxGeo(L - 0.2, 0.12, T - 0.2, TILE.snow), at(F, 0, h + 0.06, 0));
-  drift(ctx, ...(() => { const p = new THREE.Vector3(0, 0, T / 2 + 0.05).applyMatrix4(F); return [p.x, p.z]; })(), L, alongX, 0.35);
-  drift(ctx, ...(() => { const p = new THREE.Vector3(0, 0, -T / 2 - 0.05).applyMatrix4(F); return [p.x, p.z]; })(), L, alongX, 0.35);
+  if (ctx.sky(cx, cz, y0 + h, b)) B.add('snow', boxGeo(L - 0.2, 0.12, T - 0.2, TILE.snow), at(F, 0, h + 0.06, 0));
+  if (y0 < 0.01) {
+    drift(ctx, ...(() => { const p = new THREE.Vector3(0, 0, T / 2 + 0.05).applyMatrix4(F); return [p.x, p.z]; })(), L, alongX, 0.35);
+    drift(ctx, ...(() => { const p = new THREE.Vector3(0, 0, -T / 2 - 0.05).applyMatrix4(F); return [p.x, p.z]; })(), L, alongX, 0.35);
+  }
 }
 function buildStep(ctx, b) {
   const { w, h, d, cx, cz, cy, y1 } = boxInfo(b);
   ctx.B.add('planks', boxGeo(w, h, d, TILE.planks), TRS(cx, cy, cz), col('#d8c0a0'));
   ctx.B.add('metal', boxGeo(w + 0.02, 0.05, d + 0.02), TRS(cx, y1 - 0.025, cz), col('#8a9098'));
 }
-function buildPlatform(ctx, b) {
+function buildPlatform(ctx, b, o = {}) {
   const { w, h, d, cx, cz, y0, y1 } = boxInfo(b);
   const B = ctx.B;
   // rošt nahoře i dole
@@ -1728,14 +1733,14 @@ function buildPlatform(ctx, b) {
   B.add('metal', boxGeo(w - 0.2, h * 0.6, 0.06), TRS(cx, (y0 + y1) / 2, cz), steel);
   // podpěry (jen vizuální, tenké)
   const nx = Math.max(1, Math.round(w / 3)), nz = Math.max(1, Math.round(d / 3));
-  for (let i = 0; i <= nx; i++) for (let k = 0; k <= nz; k++) {
+  if (o.posts !== false) for (let i = 0; i <= nx; i++) for (let k = 0; k <= nz; k++) {
     if (i !== 0 && i !== nx && k !== 0 && k !== nz) continue;
     const x = cx - w / 2 + 0.1 + (w - 0.2) * i / nx, z = cz - d / 2 + 0.1 + (d - 0.2) * k / nz;
     B.add('metal', boxGeo(0.1, y0, 0.1), TRS(x, y0 / 2, z), steel);
     B.add('metal', boxGeo(0.24, 0.02, 0.24), TRS(x, 0.01, z), steel);
   }
   // diagonální ztužení po obvodu
-  for (const s of [-1, 1]) {
+  if (o.posts !== false) for (const s of [-1, 1]) {
     const len = Math.hypot(w / nx, y0 * 0.8);
     for (let i = 0; i < nx; i++) {
       const x = cx - w / 2 + (w * (i + 0.5)) / nx;
@@ -1751,7 +1756,7 @@ function buildPlatform(ctx, b) {
     [[cx - w / 2 + 0.05, cz - d / 2 + 0.05], [cx - w / 2 + 0.05, cz + d / 2 - 0.05]],
     [[cx + w / 2 - 0.05, cz - d / 2 + 0.05], [cx + w / 2 - 0.05, cz + d / 2 - 0.05]],
   ];
-  for (const [p0, p1] of edges) {
+  if (o.rail !== false) for (const [p0, p1] of edges) {
     const len = Math.hypot(p1[0] - p0[0], p1[1] - p0[1]);
     const n = Math.max(1, Math.round(len / 0.5));
     let run = null;
@@ -1860,6 +1865,7 @@ function buildPier(ctx, b) {
   const B = ctx.B;
   const alongX = w >= d;
   const deck = boxGeo(w, 0.14, d, TILE.planks, alongX);
+  const open = !ctx.sky || ctx.sky(cx, cz, y1, b);
   B.add('planks', deck, TRS(cx, y1 - 0.07, cz), col('#c8b8a0'));
   const L = Math.max(w, d), T = Math.min(w, d);
   const F = TRS(cx, 0, cz, 0, alongX ? 0 : Math.PI / 2, 0);
@@ -1870,11 +1876,11 @@ function buildPier(ctx, b) {
     B.add('bark', cylGeo(0.11, 0.12, y1 - y0 + 0.5, 8, false, TILE.bark), at(F, x, y0 + (y1 - y0) / 2 - 0.1, s * (T / 2 - 0.12)), col('#7a6450'));
     if (i === 0 || i === n) {
       B.add('bark', cylGeo(0.12, 0.12, 0.5, 8, false, TILE.bark), at(F, x, y1 + 0.25, s * (T / 2 - 0.12)), col('#7a6450'));
-      B.add('snow', new THREE.SphereGeometry(0.13, 8, 4, 0, Math.PI * 2, 0, Math.PI / 2), at(F, x, y1 + 0.5, s * (T / 2 - 0.12), 0, 0, 0, 1, 0.5, 1));
+      if (open) B.add('snow', new THREE.SphereGeometry(0.13, 8, 4, 0, Math.PI * 2, 0, Math.PI / 2), at(F, x, y1 + 0.5, s * (T / 2 - 0.12), 0, 0, 0, 1, 0.5, 1));
     }
   }
   // sníh na krajích prken
-  for (const s of [-1, 1]) B.add('snow', boxGeo(L, 0.05, 0.3), at(F, 0, y1 + 0.02, s * (T / 2 - 0.15)));
+  if (open) for (const s of [-1, 1]) B.add('snow', boxGeo(L, 0.05, 0.3), at(F, 0, y1 + 0.02, s * (T / 2 - 0.15)));
 }
 function buildLogPile(ctx, b) {
   const { w, h, d, cx, cz, y0 } = boxInfo(b);
@@ -1903,6 +1909,404 @@ function buildLogPile(ctx, b) {
     }
   }
   ctx.B.add('snow', cylGeo(r * 0.75, r * 0.75, L - 0.3, 8, true, TILE.snow), at(F, 0, topY + r * 0.6, 0, 0, 0, Math.PI / 2, 1, 0.5, 1));
+}
+
+// ----------------------------------------------------------------- víceúrovňové stavby (zdi s otvory, podlahy, schody…)
+// box s UV ve světových souřadnicích – textura plynule navazuje mezi sousedními kusy zdi
+function worldBoxGeo(x0, y0, z0, x1, y1, z1, tile) {
+  const g = new THREE.BoxGeometry(x1 - x0, y1 - y0, z1 - z0);
+  g.translate((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
+  const p = g.attributes.position, n = g.attributes.normal, uv = g.attributes.uv;
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+    const nx = n.getX(i), ny = n.getY(i);
+    if (Math.abs(ny) > 0.5) uv.setXY(i, x / tile, z / tile);
+    else if (Math.abs(nx) > 0.5) uv.setXY(i, z / tile, y / tile);
+    else uv.setXY(i, x / tile, y / tile);
+  }
+  return g;
+}
+const WALL_MAT = {
+  plaster: ['plaster', '#e6dcc4'], brick: ['brick', null], stone: ['stone', '#cfc7b6'], clapboard: ['clapboard', '#7a5a3a'],
+  planks: ['planks', '#9a7452'], concrete: ['concreteWall', '#b8b4ac'], corrugated: ['corrugated', '#8a9098'], metal: ['metal', '#7a8088'],
+  rock: ['rock', '#9a948c'],
+};
+function wallMat(b) {
+  const [key, def] = WALL_MAT[b.mat] || WALL_MAT.plaster;
+  return { key, color: key === 'brick' ? null : col(b.color || def || '#cccccc'), tile: TILE[key === 'concreteWall' ? 'concreteW' : key] || 2.5 };
+}
+// Je nad bodem (x, z) od výšky y volné nebe? (pro sníh a rampouchy)
+function makeSkyTest() {
+  const tops = BOXES.filter((b) => b.k !== 'col' || b.max[1] - b.min[1] < 3);
+  return (x, z, y, self = null) => {
+    for (const b of tops) {
+      if (b === self || b.min[1] < y - 0.02) continue;
+      if (x > b.min[0] && x < b.max[0] && z > b.min[2] && z < b.max[2]) return false;
+    }
+    for (const r of ROOF_RECTS) if (r.y >= y - 0.02 && x > r.x1 && x < r.x2 && z > r.z1 && z < r.z2) return false;
+    return true;
+  };
+}
+const ROOF_RECTS = [];
+
+function buildBWall(ctx, b) {
+  const { w, h, d, cx, cz, y0, y1 } = boxInfo(b);
+  const B = ctx.B;
+  const m = wallMat(b);
+  B.add(m.key, worldBoxGeo(b.min[0], y0, b.min[2], b.max[0], y1, b.max[2], m.tile), null, m.color);
+  const alongX = w >= d;
+  const T = Math.min(w, d);
+  // kamenný sokl u omítnutých a dřevěných zdí na zemi
+  if (y0 < 0.01 && (b.mat === 'plaster' || b.mat === 'clapboard') && h > 1.5) {
+    const sw = alongX ? w : w + 0.06, sd = alongX ? d + 0.06 : d;
+    B.add('stone', worldBoxGeo(cx - sw / 2, 0, cz - sd / 2, cx + sw / 2, 0.5, cz + sd / 2, TILE.stone), null, col('#a8a49c'));
+  }
+  const open = ctx.sky(cx, cz, y1, b);
+  if (b.cap && open) {
+    if (T <= 0.7 && h < 3) {
+      // zídka / atika: krycí deska a sníh
+      const cw = alongX ? w + 0.02 : w + 0.14, cd = alongX ? d + 0.14 : d + 0.02;
+      B.add('stone', worldBoxGeo(cx - cw / 2, y1, cz - cd / 2, cx + cw / 2, y1 + 0.08, cz + cd / 2, TILE.stone), null, col('#a29c92'));
+      snowCap(ctx, cx, y1 + 0.08, cz, cw - 0.04, cd - 0.04, 0.08);
+    } else {
+      snowCap(ctx, cx, y1, cz, w + 0.04, d + 0.04, 0.1);
+    }
+  }
+  if (y0 < 0.01 && open && h > 1) {
+    for (const s of [-1, 1]) {
+      if (alongX) drift(ctx, cx, cz + s * (d / 2 + 0.06), w, true, 0.35);
+      else drift(ctx, cx + s * (w / 2 + 0.06), cz, d, false, 0.35);
+    }
+  }
+}
+
+function buildFloor(ctx, b) {
+  const { w, h, d, cx, cz, y0, y1 } = boxInfo(b);
+  const B = ctx.B;
+  const mat = b.mat || 'planks';
+  const key = mat === 'concrete' ? 'concreteWall' : mat === 'metal' ? 'metal' : mat === 'stone' ? 'stone' : 'planks';
+  const c = col(b.color || (mat === 'stone' ? '#b0aa9e' : mat === 'concrete' ? '#a8a49c' : mat === 'metal' ? '#6a7078' : '#a07850'));
+  const tile = TILE[key === 'concreteWall' ? 'concreteW' : key] || 2;
+  if (mat === 'grate') {
+    // ocelový rošt (jako ochoz) – zábradlí a sloupy jsou samostatné kvádry
+    buildPlatform(ctx, b, { rail: false, posts: false });
+    return;
+  }
+  B.add(key, worldBoxGeo(b.min[0], y0, b.min[2], b.max[0], y1, b.max[2], tile), null, c);
+  // trámy pod dřevěnou podlahou
+  if (key === 'planks' && h < 0.6 && y0 > 1.5) {
+    const alongX = w < d;
+    const n = Math.max(1, Math.floor((alongX ? w : d) / 1.6));
+    for (let i = 0; i < n; i++) {
+      const u = -((alongX ? w : d) / 2) + (i + 0.5) * ((alongX ? w : d) / n);
+      if (alongX) B.add('planks', boxGeo(0.18, 0.22, d - 0.1, TILE.planks), TRS(cx + u, y0 - 0.11, cz), darker(c, 0.6));
+      else B.add('planks', boxGeo(w - 0.1, 0.22, 0.18, TILE.planks), TRS(cx, y0 - 0.11, cz + u), darker(c, 0.6));
+    }
+  }
+  const open = ctx.sky(cx, cz, y1, b);
+  if ((b.snow || b.k === 'bridge') && open) {
+    B.add('snow', worldBoxGeo(b.min[0] + 0.04, y1, b.min[2] + 0.04, b.max[0] - 0.04, y1 + 0.05, b.max[2] - 0.04, TILE.snow));
+  }
+  if (b.k === 'bridge' && open) {
+    // rampouchy pod okraji mostu
+    for (const s of [-1, 1]) {
+      const alongX = w >= d;
+      const a = alongX ? new THREE.Vector3(b.min[0], y0, cz + s * d / 2) : new THREE.Vector3(cx + s * w / 2, y0, b.min[2]);
+      const e = alongX ? new THREE.Vector3(b.max[0], y0, cz + s * d / 2) : new THREE.Vector3(cx + s * w / 2, y0, b.max[2]);
+      icicles(ctx, a, e);
+    }
+  }
+}
+
+function buildStepBox(ctx, b) {
+  const { cx, cz, y0, y1 } = boxInfo(b);
+  const B = ctx.B;
+  const mat = b.mat || 'planks';
+  if (mat === 'metal') {
+    B.add('metal', worldBoxGeo(b.min[0], y0, b.min[2], b.max[0], y1, b.max[2], TILE.metal), null, col(b.color || '#6a7078'));
+    B.add('paint', boxGeo(b.max[0] - b.min[0] + 0.02, 0.05, b.max[2] - b.min[2] + 0.02), TRS(cx, y1 - 0.02, cz), col('#e0b020'));
+    return;
+  }
+  const key = mat === 'stone' ? 'stone' : mat === 'concrete' ? 'concreteWall' : 'planks';
+  const tile = key === 'stone' ? TILE.stone : key === 'planks' ? TILE.planks : TILE.concreteW;
+  B.add(key, worldBoxGeo(b.min[0], y0, b.min[2], b.max[0], y1, b.max[2], tile), null, col(b.color || (key === 'stone' ? '#a8a296' : '#9a7452')));
+  if (ctx.sky(cx, cz, y1, b)) B.add('snow', worldBoxGeo(b.min[0] + 0.03, y1, b.min[2] + 0.03, b.max[0] - 0.03, y1 + 0.04, b.max[2] - 0.03, TILE.snow));
+}
+
+function buildRailing(ctx, b) {
+  const { w, h, d, cx, cz, y0, y1 } = boxInfo(b);
+  const B = ctx.B;
+  const alongX = w >= d;
+  const L = Math.max(w, d);
+  const F = TRS(cx, y0, cz, 0, alongX ? 0 : Math.PI / 2, 0);
+  const open = ctx.sky(cx, cz, y1, b);
+  if (b.mat === 'stone') {
+    const c = col(b.color || '#b4ad9f');
+    B.add('stone', worldBoxGeo(b.min[0], y0, b.min[2], b.max[0], y1 - 0.1, b.max[2], TILE.stone), null, c);
+    B.add('stone', boxGeo(L + 0.04, 0.1, Math.min(w, d) + 0.12), at(F, 0, h - 0.05, 0), darker(c, 0.9));
+    if (open) snowCap(ctx, cx, y1, cz, alongX ? L : Math.min(w, d) + 0.08, alongX ? Math.min(w, d) + 0.08 : L, 0.06);
+    return;
+  }
+  const metal = b.mat === 'metal';
+  const rc = metal ? col('#e0b020') : col(b.color || '#7a5a3a');
+  const key = metal ? 'paint' : 'planks';
+  const n = Math.max(1, Math.round(L / 1.3));
+  for (let i = 0; i <= n; i++) B.add(key, boxGeo(0.09, h, 0.09, metal ? 0 : TILE.planks), at(F, -L / 2 + 0.05 + (L - 0.1) * i / n, h / 2, 0), rc);
+  B.add(key, boxGeo(L, 0.08, 0.12, metal ? 0 : TILE.planks), at(F, 0, h - 0.04, 0), rc);
+  B.add(key, boxGeo(L, 0.06, 0.06, metal ? 0 : TILE.planks), at(F, 0, h * 0.5, 0), rc);
+  if (open && !metal) B.add('snow', boxGeo(L - 0.05, 0.05, 0.12), at(F, 0, h + 0.025, 0));
+  if (!metal && open) ctx.bulbs.string(new THREE.Vector3(-L / 2 + 0.1, h - 0.1, 0.08).applyMatrix4(F), new THREE.Vector3(L / 2 - 0.1, h - 0.1, 0.08).applyMatrix4(F), 0.12, 0.4, 1, null, 1.3);
+}
+
+function buildTerrain(ctx, b) {
+  const { w, d, cx, cz, y0, y1 } = boxInfo(b);
+  const B = ctx.B;
+  const style = b.style || 'snow';
+  const seed = hashStr(`${cx},${cz},${y1}`);
+  if (style === 'stone') B.add('stone', worldBoxGeo(b.min[0], y0, b.min[2], b.max[0], y1, b.max[2], TILE.stone), null, col('#a49e92'));
+  else B.add('rock', worldBoxGeo(b.min[0], y0, b.min[2], b.max[0], y1, b.max[2], TILE.rock), null, col('#9a948c').lerp(col('#7e848c'), (seed % 100) / 100));
+  const open = ctx.sky(cx, cz, y1, b);
+  if (!open) return;
+  // sněhová čepice se zaobleným okrajem (jen tam, kde okraj není přikrytý vyšším blokem)
+  const t = style === 'cliff' ? 0.08 : 0.12;
+  B.add(style === 'cliff' ? 'snow' : 'snowPacked', worldBoxGeo(b.min[0] - 0.03, y1, b.min[2] - 0.03, b.max[0] + 0.03, y1 + t, b.max[2] + 0.03, TILE.snowPacked));
+  const r = 0.16;
+  const edges = [
+    [cx, b.min[2], w, true], [cx, b.max[2], w, true], [b.min[0], cz, d, false], [b.max[0], cz, d, false],
+  ];
+  for (const [ex, ez, len, ax] of edges) {
+    // okraj zakrytý sousedem stejné nebo vyšší výšky → bez valu
+    const ox = ax ? 0 : (ex < cx ? -0.3 : 0.3), oz = ax ? (ez < cz ? -0.3 : 0.3) : 0;
+    if (!ctx.sky(ex + ox, ez + oz, y1 - 0.05)) continue;
+    const g = cylGeo(r, r, len + 0.06, 8, true, TILE.snow);
+    B.add('snow', g, TRS(ex, y1 + t - 0.04, ez, ax ? 0 : Math.PI / 2, 0, Math.PI / 2, 1, 0.7, 1));
+  }
+  if (y0 < 0.01) {
+    for (const [ex, ez, len, ax] of edges) drift(ctx, ex + (ax ? 0 : (ex < cx ? -0.08 : 0.08)), ez + (ax ? (ez < cz ? -0.08 : 0.08) : 0), len, ax, 0.4);
+  }
+}
+
+function buildShelf(ctx, b) {
+  const { w, h, d, cx, cz } = boxInfo(b);
+  const B = ctx.B;
+  const alongX = w >= d;
+  const L = Math.max(w, d), T = Math.min(w, d);
+  const F = TRS(cx, 0, cz, 0, alongX ? 0 : Math.PI / 2, 0);
+  const blue = col('#2f5f9a'), orange = col('#e07a20');
+  const n = Math.max(1, Math.round(L / 2.7));
+  for (let i = 0; i <= n; i++) for (const s of [-1, 1]) B.add('paint', boxGeo(0.1, h, 0.1), at(F, -L / 2 + 0.05 + (L - 0.1) * i / n, h / 2, s * (T / 2 - 0.05)), blue);
+  const levels = [0.12, h * 0.36, h * 0.68, h - 0.06];
+  for (const y of levels) {
+    for (const s of [-1, 1]) B.add('paint', boxGeo(L, 0.1, 0.08), at(F, 0, y, s * (T / 2 - 0.05)), orange);
+    B.add('planks', boxGeo(L - 0.1, 0.04, T - 0.1, TILE.planks), at(F, 0, y + 0.05, 0), col('#b89868'));
+  }
+  // zadní síť (zakryje průhled)
+  B.add('paint', boxGeo(L - 0.1, h - 0.2, 0.03), at(F, 0, h / 2, 0), col('#2a2e34'));
+  // zboží v regálu
+  const cols = ['#d2302f', '#2fae5a', '#2f7dd2', '#e6b422', '#9b3fd2'];
+  for (let k = 0; k < 3; k++) {
+    const yb = levels[k] + 0.07, room = levels[k + 1] - levels[k] - 0.15;
+    for (const s of [-1, 1]) {
+      let u = -L / 2 + 0.2;
+      while (u < L / 2 - 0.5) {
+        const bw = 0.5 + ctx.rnd() * 0.6, bh = Math.min(room, 0.35 + ctx.rnd() * 0.5), bd = T / 2 - 0.14;
+        if (u + bw > L / 2 - 0.15) break;
+        if (ctx.rnd() < 0.82) {
+          const M = at(F, u + bw / 2, yb, s * (bd / 2 + 0.03));
+          if (ctx.rnd() < 0.45) giftAt(ctx, M, bw * 0.9, bh, bd * 0.9, cols[Math.floor(ctx.rnd() * cols.length)], false);
+          else B.add('crate', boxGeo(bw * 0.95, bh, bd), new THREE.Matrix4().multiplyMatrices(M, TRS(0, bh / 2, 0)));
+        }
+        u += bw + 0.08;
+      }
+    }
+  }
+  if (ctx.sky(cx, cz, h, b)) B.add('snow', boxGeo(L - 0.1, 0.04, T - 0.1), at(F, 0, h + 0.02, 0));
+}
+
+function buildWagon(ctx, b) {
+  const { w, h, d, cx, cz } = boxInfo(b);
+  const B = ctx.B;
+  const alongX = w >= d;
+  const L = Math.max(w, d), T = Math.min(w, d);
+  const F = TRS(cx, 0, cz, 0, alongX ? 0 : Math.PI / 2, 0);
+  const c = col(b.color || '#8a2a22');
+  const steel = col('#2a2e34');
+  const base = 0.95;
+  // podvozek a kola
+  B.add('dark', boxGeo(L - 0.4, 0.35, T - 0.6), at(F, 0, 0.6, 0));
+  for (const e of [-1, 1]) {
+    B.add('dark', boxGeo(2.2, 0.3, T - 0.5), at(F, e * (L / 2 - 1.6), 0.45, 0));
+    for (const a of [-0.7, 0.7]) for (const s of [-1, 1]) {
+      B.add('metal', cylGeo(0.42, 0.42, 0.12, 14), at(F, e * (L / 2 - 1.6) + a, 0.42, s * (T / 2 - 0.45), Math.PI / 2, 0, 0), col('#4a4e54'));
+    }
+    B.add('dark', cylGeo(0.12, 0.12, 0.5, 8), at(F, e * (L / 2 + 0.1), 0.85, 0, 0, 0, Math.PI / 2));
+  }
+  if (b.open) {
+    B.add('planks', boxGeo(L, h - base, T, TILE.planks), at(F, 0, base + (h - base) / 2, 0), c);
+    for (let i = 0; i <= Math.round(L / 1.8); i++) for (const s of [-1, 1]) B.add('paint', boxGeo(0.12, h - base, 0.06), at(F, -L / 2 + 0.06 + (L - 0.12) * i / Math.round(L / 1.8), base + (h - base) / 2, s * (T / 2 + 0.03)), darker(c, 0.6));
+    // náklad: uhlí a dárky
+    B.add('coal', boxGeo(L - 0.3, 0.1, T - 0.3), at(F, 0, h + 0.02, 0));
+    const cols = ['#d2302f', '#2fae5a', '#2f7dd2', '#e6b422'];
+    for (let i = 0; i < Math.floor(L / 1.6); i++) {
+      const s = 0.5 + ctx.rnd() * 0.3;
+      giftAt(ctx, at(F, -L / 2 + 0.8 + i * 1.6, h, (ctx.rnd() - 0.5) * (T - 1), 0, ctx.rnd(), 0), s, s * 0.8, s, cols[i % 4]);
+    }
+  } else {
+    B.add('corrugated', boxGeo(L - 0.1, h - base - 0.25, T - 0.1, TILE.corrugated), at(F, 0, base + (h - base - 0.25) / 2, 0), c);
+    // zaoblená střecha
+    const roof = new THREE.CylinderGeometry(T / 2 + 0.08, T / 2 + 0.08, L + 0.1, 16, 1, false, -Math.PI / 2, Math.PI);
+    B.add('paint', roof, at(F, 0, h - 0.25, 0, 0, 0, Math.PI / 2, 1, 1, 0.5), col('#5a5e64'));
+    B.add('snow', new THREE.CylinderGeometry(T / 2 + 0.1, T / 2 + 0.1, L - 0.2, 12, 1, true, -Math.PI / 3, Math.PI * 2 / 3), at(F, 0, h - 0.22, 0, 0, 0, Math.PI / 2, 1, 1, 0.5));
+    // posuvné dveře
+    for (const s of [-1, 1]) {
+      B.add('paint', boxGeo(2.0, h - base - 0.5, 0.06), at(F, 0, base + (h - base - 0.25) / 2, s * (T / 2 - 0.02)), darker(c, 0.75));
+      B.add('dark', boxGeo(2.4, 0.08, 0.1), at(F, 0, h - 0.45, s * (T / 2)), steel);
+    }
+    // nápis / věnec
+    wreath(ctx, TRS(cx, 0, cz, 0, alongX ? 0 : Math.PI / 2, 0).multiply(TRS(0, 0, T / 2 + 0.04)), 0, base + 1.3, 0.04, 0.35);
+  }
+  ctx.bulbs.string(new THREE.Vector3(-L / 2 + 0.2, h - 0.1, T / 2 + 0.06).applyMatrix4(F), new THREE.Vector3(L / 2 - 0.2, h - 0.1, T / 2 + 0.06).applyMatrix4(F), 0.18, 0.4, 0);
+}
+
+function buildDuct(ctx, b) {
+  const { w, h, d, cx, cy, cz, y1 } = boxInfo(b);
+  const B = ctx.B;
+  B.add('metal', worldBoxGeo(b.min[0], b.min[1], b.min[2], b.max[0], b.max[1], b.max[2], TILE.metal), null, col('#9aa2aa'));
+  // spoje po 1,5 m
+  const alongX = w >= d;
+  const L = Math.max(w, d);
+  for (let u = -L / 2 + 0.75; u < L / 2; u += 1.5) {
+    if (alongX) B.add('metal', boxGeo(0.06, h + 0.04, d + 0.04), TRS(cx + u, cy, cz), col('#7a828a'));
+    else B.add('metal', boxGeo(w + 0.04, h + 0.04, 0.06), TRS(cx, cy, cz + u), col('#7a828a'));
+  }
+  if (ctx.sky(cx, cz, y1, b)) B.add('snow', boxGeo(w - 0.06, 0.04, d - 0.06), TRS(cx, y1 + 0.02, cz));
+}
+
+// ----------------------------------------------------------------- dekorace staveb
+function buildOpening(ctx, o) {
+  const B = ctx.B;
+  const alongX = o.ax === 'x';
+  const u = (o.u0 + o.u1) / 2, len = o.u1 - o.u0, T = o.t;
+  const F = alongX ? TRS(u, 0, o.c, 0, 0, 0) : TRS(o.c, 0, u, 0, Math.PI / 2, 0);
+  const hgt = o.y1 - o.y0;
+  if (o.kind === 'gap') {
+    // sloupky po stranách průchodu v nízké zdi
+    if (o.wallTop - o.y0 < 3) {
+      for (const s of [-1, 1]) {
+        const p = new THREE.Vector3(s * (len / 2 + 0.25), 0, 0).applyMatrix4(F);
+        const ph = o.wallTop - o.y0 + 0.25;
+        B.add('stone', boxGeo(0.55, ph, T + 0.12, TILE.stone), at(F, s * (len / 2 + 0.25), o.y0 + ph / 2, 0), col('#a49e92'));
+        if (ctx.sky(p.x, p.z, o.y0 + ph)) {
+          B.add('snow', boxGeo(0.5, 0.1, T + 0.08), at(F, s * (len / 2 + 0.25), o.y0 + ph + 0.05, 0));
+          B.add('snow', new THREE.SphereGeometry(0.2, 8, 5, 0, Math.PI * 2, 0, Math.PI / 2), at(F, s * (len / 2 + 0.25), o.y0 + ph + 0.1, 0, 0, 0, 0, 1.1, 0.6, 1));
+        }
+      }
+    } else {
+      // průjezd: kamenné ostění a klenák
+      const tc = col('#a8a296');
+      for (const s of [-1, 1]) B.add('stone', boxGeo(0.25, hgt, T + 0.08, TILE.stone), at(F, s * (len / 2 - 0.12), o.y0 + hgt / 2, 0), tc);
+      B.add('stone', boxGeo(len + 0.3, 0.35, T + 0.1, TILE.stone), at(F, 0, o.y1 - 0.17, 0), tc);
+    }
+    return;
+  }
+  // venkovní strana = ta, kde je nad otvorem nebe
+  const side = [1, -1].map((s) => {
+    const p = new THREE.Vector3(0, 0, s * (T / 2 + 1.2)).applyMatrix4(F);
+    return ctx.sky(p.x, p.z, o.y1 + 0.5) ? 1 : 0;
+  });
+  const tc = o.mat === 'brick' || o.mat === 'stone' ? col('#d8d2c4') : o.mat === 'clapboard' || o.mat === 'planks' ? col('#3a2414') : col('#f2ece0');
+  const fr = 0.1;
+  for (const s of [-1, 1]) {
+    const z = s * (T / 2 + 0.03);
+    B.add('trim', boxGeo(len + fr * 2, fr, 0.08), at(F, 0, o.y1 + fr / 2, z), tc);
+    for (const e of [-1, 1]) B.add('trim', boxGeo(fr, hgt, 0.08), at(F, e * (len / 2 + fr / 2), o.y0 + hgt / 2, z), tc);
+  }
+  // ostění (vnitřní plochy otvoru) – tmavší lišty
+  B.add('planks', boxGeo(len, 0.05, T + 0.02), at(F, 0, o.y1 - 0.025, 0), col('#6a4a30'));
+  if (o.kind === 'window') {
+    B.add('planks', boxGeo(len + 0.1, 0.06, T + 0.16), at(F, 0, o.y0 + 0.03, 0), col('#8a6a4a'));
+    for (const s of [-1, 1]) {
+      if (!side[s > 0 ? 0 : 1]) continue;
+      const z = s * (T / 2);
+      B.add('snow', boxGeo(len, 0.06, 0.2), at(F, 0, o.y0 + 0.09, s * (T / 2 - 0.05)));
+      // otevřené okenice
+      const shc = o.mat === 'clapboard' ? col('#2f5a34') : col('#7a2a22');
+      for (const e of [-1, 1]) B.add('trim', boxGeo(len * 0.5, hgt, 0.05), at(F, e * (len * 0.75 + fr + 0.02), o.y0 + hgt / 2, z + s * 0.06), shc);
+      icicles(ctx, new THREE.Vector3(-len / 2, o.y1 + fr, z + s * 0.1).applyMatrix4(F), new THREE.Vector3(len / 2, o.y1 + fr, z + s * 0.1).applyMatrix4(F));
+    }
+    // teplé světlo zevnitř
+    const ip = new THREE.Vector3(0, (o.y0 + o.y1) / 2, 0).applyMatrix4(F);
+    haloAt(ctx, ip, 0xffb050, 0.9);
+  } else {
+    // dveře: práh, otevřené křídlo uvnitř, věnec a lucernička venku
+    B.add('stone', boxGeo(len, 0.04, T + 0.1), at(F, 0, o.y0 + 0.02, 0), col('#8a8680'));
+    for (const s of [-1, 1]) {
+      if (!side[s > 0 ? 0 : 1]) continue;
+      const z = s * (T / 2 + 0.05);
+      wreath(ctx, F, 0, o.y1 + 0.42, z + s * 0.04, 0.26, s > 0 ? 0 : Math.PI);
+      glowBox(ctx, at(F, len / 2 + 0.35, o.y1 - 0.2, z + s * 0.1), 0.16, 0.24, 0.16, 0xffc070, 3);
+      const hp = new THREE.Vector3(len / 2 + 0.35, o.y1 - 0.2, z + s * 0.2).applyMatrix4(F);
+      haloAt(ctx, hp, 0xffb860, 1.1);
+      if (o.y0 < 0.1) { const lp = new THREE.Vector3(0, 0, s * (T / 2 + 1.3)).applyMatrix4(F); lightPool(ctx, lp.x, lp.z, 2.0, 0xffb050, 0.35); }
+    }
+  }
+}
+
+function buildRoofDecor(ctx, r) {
+  const cx = (r.x1 + r.x2) / 2, cz = (r.z1 + r.z2) / 2;
+  const w = r.x2 - r.x1, d = r.z2 - r.z1;
+  const len = r.alongX ? w : d, span = r.alongX ? d : w;
+  const R = TRS(cx, 0, cz, 0, r.alongX ? 0 : Math.PI / 2, 0);
+  const gkey = WALL_MAT[r.gable] ? WALL_MAT[r.gable][0] : 'plaster';
+  const info = gableRoof(ctx, R, len, span, r.y, { roofColor: col(r.color), gableKey: gkey, gableColor: gkey === 'brick' ? null : col(r.gableColor), roofH: r.roofH, overhang: 0.4 });
+  // podhled a římsa
+  ctx.B.add('trim', boxGeo(len + 0.1, 0.18, span + 0.1), at(R, 0, r.y + 0.09, 0), col('#5a4030'));
+  if (r.chimney) {
+    const chx = len * 0.25, chz = info.s * 0.4;
+    const top = r.y + info.roofH + 0.7;
+    const yRoof = r.y + info.roofH - chz * Math.tan(info.a);
+    const chH = top - (yRoof - 0.6);
+    ctx.B.add('brick', boxGeo(0.75, chH, 0.75, TILE.brick), at(R, chx, top - chH / 2, chz));
+    ctx.B.add('stone', boxGeo(0.92, 0.12, 0.92), at(R, chx, top + 0.06, chz), col('#8a8a8a'));
+    ctx.B.add('coal', boxGeo(0.5, 0.02, 0.5), at(R, chx, top + 0.125, chz));
+    ctx.chimneys.push(new THREE.Vector3(chx, top + 0.2, chz).applyMatrix4(R));
+  }
+}
+
+function buildHangLamp(ctx, dd) {
+  const { x, y, z } = dd;
+  const B = ctx.B;
+  // šňůra ke stropu (najdi strop nad lampou)
+  let ceil = y + 0.8;
+  for (const b of BOXES) if (x > b.min[0] && x < b.max[0] && z > b.min[2] && z < b.max[2] && b.min[1] > y && b.min[1] < ceil + 2) ceil = Math.min(ceil + 2, b.min[1]);
+  const cl = Math.max(0.1, ceil - y - 0.15);
+  B.add('dark', cylGeo(0.012, 0.012, cl, 4), TRS(x, y + 0.15 + cl / 2, z));
+  const shade = new THREE.ConeGeometry(0.3, 0.22, 12, 1, true);
+  B.add('paint', shade, TRS(x, y + 0.08, z), col('#2f5a34'));
+  B.add('gold', cylGeo(0.05, 0.05, 0.08, 8), TRS(x, y + 0.2, z));
+  glowBox(ctx, TRS(x, y - 0.05, z), 0.12, 0.12, 0.12, 0xffd8a0, 3.2);
+  haloAt(ctx, new THREE.Vector3(x, y - 0.1, z), dd.color ?? 0xffc27a, 1.8);
+  if (y < 3.2) lightPool(ctx, x, z, 2.6, 0xffb050, 0.3);
+  ctx.lightCands.push({ p: new THREE.Vector3(x, y - 0.2, z), color: dd.color ?? 0xffc27a, intensity: dd.intensity ?? 16, dist: dd.dist ?? 11, prio: 2 });
+}
+
+function buildGroundFloor(ctx, f) {
+  const key = f.mat === 'stone' ? 'stone' : f.mat === 'concrete' ? 'concreteWall' : 'planks';
+  const c = col(f.mat === 'stone' ? '#9a948a' : f.mat === 'concrete' ? '#8a8884' : '#8a6440');
+  const tile = key === 'stone' ? TILE.stone * 0.6 : key === 'planks' ? TILE.planks : TILE.concreteW;
+  ctx.B.add(key, worldBoxGeo(f.x1, -0.05, f.z1, f.x2, 0.02, f.z2, tile), null, c);
+}
+function buildRails(ctx, r) {
+  const B = ctx.B;
+  const alongX = Math.abs(r.x2 - r.x1) >= Math.abs(r.z2 - r.z1);
+  const L = alongX ? Math.abs(r.x2 - r.x1) : Math.abs(r.z2 - r.z1);
+  const F = TRS((r.x1 + r.x2) / 2, 0, (r.z1 + r.z2) / 2, 0, alongX ? 0 : Math.PI / 2, 0);
+  for (const s of [-1, 1]) {
+    B.add('metal', boxGeo(L, 0.1, 0.08), at(F, 0, 0.09, s * 0.72), col('#8a8e94'));
+  }
+  const n = Math.floor(L / 0.7);
+  for (let i = 0; i <= n; i++) B.add('planks', boxGeo(0.24, 0.07, 2.2, TILE.planks), at(F, -L / 2 + i * (L / n), 0.035, 0), col('#5a4636'));
+  B.add('snow', boxGeo(L, 0.03, 1.2), at(F, 0, 0.05, 0));
 }
 
 // ----------------------------------------------------------------- dekorace
@@ -2446,6 +2850,9 @@ export function buildWorld(scene, renderer, quality = 'medium') {
     q, rnd, B: new Batch(), bulbs: new BulbSet(), ornaments: [], treeStars: [], halos: [], pools: [],
     lightCands: [], chimneys: [],
   };
+  ROOF_RECTS.length = 0;
+  for (const d of DECOR) if (d.k === 'roof') ROOF_RECTS.push({ x1: d.x1, z1: d.z1, x2: d.x2, z2: d.z2, y: d.y });
+  ctx.sky = makeSkyTest();
   for (const b of BOXES) {
     if (!b.v || b.k === 'col') continue;
     switch (b.k) {
@@ -2459,7 +2866,14 @@ export function buildWorld(scene, renderer, quality = 'medium') {
       case 'crate': buildCrate(ctx, b); break;
       case 'rock': buildRock(ctx, b); break;
       case 'container': buildContainer(ctx, b); break;
-      case 'step': buildStep(ctx, b); break;
+      case 'step': if (b.mat) buildStepBox(ctx, b); else buildStep(ctx, b); break;
+      case 'bwall': buildBWall(ctx, b); break;
+      case 'floor': case 'bridge': buildFloor(ctx, b); break;
+      case 'railing': buildRailing(ctx, b); break;
+      case 'terrain': buildTerrain(ctx, b); break;
+      case 'shelf': buildShelf(ctx, b); break;
+      case 'wagon': buildWagon(ctx, b); break;
+      case 'duct': buildDuct(ctx, b); break;
       case 'platform': buildPlatform(ctx, b); break;
       case 'conveyor': buildConveyor(ctx, b); break;
       case 'machine': buildMachine(ctx, b); break;
@@ -2489,6 +2903,17 @@ export function buildWorld(scene, renderer, quality = 'medium') {
       case 'tank': buildTank(ctx, d); break;
       case 'pylon': buildPylon(ctx, d, pylonAlongZ); break;
       case 'candycane': buildCandyCane(ctx, d); break;
+      case 'opening': buildOpening(ctx, d); break;
+      case 'roof': buildRoofDecor(ctx, d); break;
+      case 'hanglamp': buildHangLamp(ctx, d); break;
+      case 'rails': buildRails(ctx, d); break;
+      case 'groundfloor': buildGroundFloor(ctx, d); break;
+      case 'garland': {
+        const a = new THREE.Vector3(...d.a), e = new THREE.Vector3(...d.b);
+        ctx.bulbs.string(a, e, d.sag ?? 0.5, 0.35, 0, null, 100);
+        ctx.bulbs.wire(a, e);
+        break;
+      }
       case 'light':
         ctx.lightCands.push({ p: new THREE.Vector3(d.x, d.y, d.z), color: d.color ?? 0xffc070, intensity: d.intensity ?? 30, dist: d.dist ?? 20, prio: 2 });
         haloAt(ctx, new THREE.Vector3(d.x, d.y, d.z), d.color ?? 0xffc070, 1.6);
@@ -2882,6 +3307,21 @@ export function buildWorld(scene, renderer, quality = 'medium') {
       snowPh[i] = r2() * 6.28;
     }
   }
+  // zastřešená místa (interiéry, mosty): vločky pod stropem se přesunou nahoru
+  const CG = 1, cgN = Math.ceil((2 * half + 8) / CG), cgOff = half + 4;
+  const cover = new Float32Array(cgN * cgN).fill(-1);
+  for (const b of BOXES) {
+    const roofLike = b.k === 'floor' || b.k === 'bridge' || b.k === 'house' || b.k === 'hall' || b.k === 'church' || b.k === 'wagon' || b.k === 'shelf' || (b.k === 'col' && b.min[1] > 2);
+    if (!roofLike || b.max[1] < 1.2) continue;
+    const i0 = Math.max(0, Math.ceil((b.min[0] + cgOff) / CG - 0.5)), i1 = Math.min(cgN - 1, Math.floor((b.max[0] + cgOff) / CG - 0.5));
+    const j0 = Math.max(0, Math.ceil((b.min[2] + cgOff) / CG - 0.5)), j1 = Math.min(cgN - 1, Math.floor((b.max[2] + cgOff) / CG - 0.5));
+    for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) { const k = i * cgN + j; cover[k] = Math.max(cover[k], b.max[1]); }
+  }
+  for (const r of ROOF_RECTS) {
+    for (let i = Math.max(0, Math.ceil((r.x1 + cgOff) / CG - 0.5)); i <= Math.min(cgN - 1, Math.floor((r.x2 + cgOff) / CG - 0.5)); i++) {
+      for (let j = Math.max(0, Math.ceil((r.z1 + cgOff) / CG - 0.5)); j <= Math.min(cgN - 1, Math.floor((r.z2 + cgOff) / CG - 0.5)); j++) cover[i * cgN + j] = Math.max(cover[i * cgN + j], r.y + 1);
+    }
+  }
   const snowGeo = G(new THREE.BufferGeometry());
   snowGeo.setAttribute('position', new THREE.BufferAttribute(snowPos, 3));
   const snowPts = new THREE.Points(snowGeo, Mt(new THREE.PointsMaterial({
@@ -2997,6 +3437,11 @@ export function buildWorld(scene, renderer, quality = 'medium') {
         if (dx > SR) a[k] -= SR * 2; else if (dx < -SR) a[k] += SR * 2;
         const dz = a[k + 2] - cam.z;
         if (dz > SR) a[k + 2] -= SR * 2; else if (dz < -SR) a[k + 2] += SR * 2;
+        const ci = Math.floor((a[k] + cgOff) / CG), cj = Math.floor((a[k + 2] + cgOff) / CG);
+        if (ci >= 0 && cj >= 0 && ci < cgN && cj < cgN) {
+          const cv = cover[ci * cgN + cj];
+          if (cv > 0 && a[k + 1] < cv) a[k + 1] = cam.y + SHT - 6 - (i % 7) * 0.3;
+        }
       }
       snowGeo.attributes.position.needsUpdate = true;
     }
