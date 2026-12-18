@@ -320,6 +320,14 @@ body.touch #scoreboard table { font-size: clamp(10px, 3vmin, 14px); }
 body.touch #scoreboard td, body.touch #scoreboard th { padding: 2px 3px; }
 body.touch #click-to-play { display: none !important; }
 
+/* nálet: pod horní řadou malých tlačítek vpravo */
+.tc-air {
+  right: calc(var(--sr) + 8px);
+  top: calc(var(--st) + 8px + var(--s) + var(--g) * 1.5);
+  background: radial-gradient(circle at 35% 30%, rgba(255,200,120,.6), rgba(190,40,30,.65) 72%);
+  border-color: #ffd36b;
+  animation: tc-glow 1.4s ease-in-out infinite;
+}
 /* ---------- vlastní rozložení tlačítek (nastavení) ---------- */
 #tc-layer .tc-btn.tc-custom { right: auto; bottom: auto; transform: translate(-50%, -50%); }
 #tc-layer .tc-btn.tc-custom.pressed { transform: translate(-50%, -50%) scale(.9); }

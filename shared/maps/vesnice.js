@@ -25,6 +25,11 @@ export default {
     { name: 'průjezd pivovaru', x: 46, y: 0, z: -12 },
     { name: 'fara', x: -20, y: 0, z: -31 },
     { name: 'terasa u kostela', x: -51, y: 0.9, z: -26 },
+    { name: 'střecha hostince (poklopem)', x: -36, y: 6.6, z: 19 },
+    { name: 'radnice – síň', x: -4, y: 0, z: -29 },
+    { name: 'střecha radnice', x: 0, y: 4.3, z: -29 },
+    { name: 'pekárna – přízemí', x: 24, y: 0, z: 20 },
+    { name: 'hostinec – přízemí', x: -34, y: 0, z: 24 },
   ],
   build(m) {
     const H = 64;
@@ -32,8 +37,8 @@ export default {
 
     // otvory
     const D = (at, w = 1.8, h = 2.5) => ({ at, w, h, kind: 'door' });
-    const W1 = (at, w = 1.4) => ({ at, w, y0: 1.0, h: 1.3, kind: 'window' });
-    const W2 = (at, w = 1.4) => ({ at, w, y0: 4.4, h: 1.3, kind: 'window' });
+    const W1 = (at, w = 1.4) => ({ at, w, y0: 1.15, h: 1.15, kind: 'window' });
+    const W2 = (at, w = 1.4) => ({ at, w, y0: 4.55, h: 1.15, kind: 'window' });
     const GAP = (at, w = 3, h = 1.3) => ({ at, w, h, kind: 'gap' });
     const C = ['#b8473d', '#3f6fa6', '#d9a441', '#4d8a5a', '#8d5aa6', '#c96f3a', '#3c8c8c', '#a33b5c', '#e0d2b4'];
 
@@ -76,11 +81,9 @@ export default {
     m.box(30, 44, 6, 0.8, 1.1, 'snowwall');
     m.sleigh(-14, 45, 0);
     m.gift(14, 46.5, 1.2, 0, '#2f7dd2');
-    m.gift(15.2, 46.5, 1.2, 0, '#d2302f');
-    m.gift(14.6, 46.5, 0.9, 1.2, '#e6b422');
     m.box(-45, 46.5, 0.8, 3, 1.1, 'snowwall');
     m.box(43, 41.5, 0.8, 3, 1.1, 'snowwall');
-    for (const [x, z, l] of [[-20, 41, 1], [20, 41, 1], [-8, 49, 1], [8, 49, 1]]) m.lamp(x, z, !!l);
+    for (const [x, z, l] of [[-20, 41, 1], [20, 41, 1]]) m.lamp(x, z, !!l);
     m.garland(-50, 4.8, 40.2, -44, 4.8, 40.2);
     m.garland(44, 4.8, 40.2, 50, 4.8, 40.2);
 
@@ -93,7 +96,6 @@ export default {
     m.box(-11, 15, 0.8, 5, 1.1, 'snowwall');
     m.box(11, 15, 0.8, 5, 1.1, 'snowwall');
     m.gift(-3.5, 15, 1.2, 0, '#9b3fd2');
-    m.gift(3.5, 15.5, 1.2, 0, '#2fae5a');
     m.snowman(-12, 38, 0.4);
     m.candycane(-5, 41, 1);
     m.candycane(5, 41, 1);
@@ -110,7 +112,7 @@ export default {
         ...o,
         open: {
           N: [D(-29), W1(-39), W1(-34), W2(-39), W2(-34), W2(-29)],
-          S: [D(-29), W1(-39), W1(-34), W2(-39), W2(-34), W2(-29)],
+          S: [D(-29), W1(-39), W1(-34), W2(-39)],
           W: [D(22), W1(17.5), W1(26.5), W2(17.5), W2(22), W2(26.5)],
           E: [D(18), W1(23), W2(18), W2(23)],
         },
@@ -119,8 +121,19 @@ export default {
       m.flight(-40.4, 28.75, 'E', 1.5, 7, 3.4 / 7, 0.9, 0, { color: '#8a6440' });
       m.slab(x1 + 0.4, z1 + 0.4, x2 - 0.4, z2 - 0.4, 3.4, { mat: 'planks', color: '#a07850', holes: [[-40.6, 27.2, -34.0, 29.6]] });
       m.railing(-40.4, 27.12, -34.3, 27.12, 3.4, { mat: 'wood' });
-      m.slab(x1, z1, x2, z2, 6.6, { mat: 'planks', color: '#7a5a3a' });
-      m.roof(x1, z1, x2, z2, 6.6, { color: '#7a2420', gableColor: '#d9c49a' });
+      // plochá střecha s atikou, vstup poklopem po druhém schodišti (podél jižní zdi, stoupá na západ)
+      m.slab(x1, z1, x2, z2, 6.6, { mat: 'stone', color: '#a8a49c', snow: true, holes: [[-33.4, 14.4, -26.6, 16.4]] });
+      m.flight(-27, 15.25, 'W', 1.5, 7, 3.2 / 7, 0.9, 3.4, { color: '#8a6440' });
+      m.railing(-33.4, 16.48, -26.6, 16.48, 6.6, { mat: 'wood', h: 1.3 });
+      m.railing(-26.52, 14.4, -26.52, 16.4, 6.6, { mat: 'wood', h: 1.3 });
+      // severní atika vysoká (žádný výhled na spawn Krampusů), ostatní po prsa
+      const at = { y0: 6.6, t: 0.3, mat: 'plaster', color: '#d9c49a', cap: true };
+      m.wallX(x1, x2, z2 - 0.15, { ...at, h: 1.8 });
+      m.wallX(x1, x2, z1 + 0.15, { ...at, h: 1.3 });
+      m.wallZ(z1 + 0.3, z2 - 0.3, x1 + 0.15, { ...at, h: 1.3 });
+      m.wallZ(z1 + 0.3, z2 - 0.3, x2 - 0.15, { ...at, h: 1.8 }); // východ k tržišti a spawnu Krampusů vysoko
+      m.box(-39, 24, 1.4, 1.4, 1.5, 'bwall', 6.6, { mat: 'brick', cap: true }); // komín
+      m.light(-34, 8.4, 22, 0xffc070, 14, 12);
       // výčep a stoly (krytí)
       m.box(-28, 26.5, 4, 1.2, 1.1, 'crate');
       m.crate(-37, 19, 1.2);
@@ -135,7 +148,6 @@ export default {
     }
     // dvorek u hostince
     m.box(-34, 34.5, 6, 1.2, 0.9, 'log');
-    m.gift(-20, 32, 1.2, 0, '#2f7dd2');
     m.box(-19, 25, 0.8, 6, 1.1, 'snowwall');
     m.lamp(-23, 33, true);
 
@@ -159,34 +171,58 @@ export default {
       m.hanglamp(31, 3.3, 20);
       // plochá střecha s atikou
       m.slab(x1, z1, x2, z2, h, { mat: 'stone', color: '#a8a49c', snow: true });
-      const at = { h: 1.0, y0: h, t: 0.3, mat: 'brick', cap: true };
-      m.wallX(x1, x2, z2 - 0.15, at);
-      m.wallX(x1, x2, z1 + 0.15, { ...at, open: [{ at: 28.5, w: 2.2, h: 1.0, kind: 'gap' }] });
-      m.wallZ(z1 + 0.3, z2 - 0.3, x1 + 0.15, at);
+      const at = { h: 1.3, y0: h, t: 0.3, mat: 'brick', cap: true };
+      m.wallX(x1, x2, z2 - 0.15, { ...at, h: 1.8 }); // sever a západ ke spawnu Krampusů vysoko
+      m.wallX(x1, x2, z1 + 0.15, { ...at, open: [{ at: 28.5, w: 2.2, h: 1.3, kind: 'gap' }] });
+      m.wallZ(z1 + 0.3, z2 - 0.3, x1 + 0.15, { ...at, h: 1.8 });
       m.wallZ(z1 + 0.3, z2 - 0.3, x2 - 0.15, at);
       // venkovní schody ke střeše podél jižní stěny (stoupají na západ)
       m.flight(36.4, 15.25, 'W', 1.5, 8, 0.5, 0.9, 0, { mat: 'stone', color: '#9c968c' });
       m.box(28.5, 15.25, 1.8, 1.5, h, 'step', 0, { mat: 'stone', color: '#9c968c' });
-      m.crate(23, 26, 1.2, h);
-      m.crate(34, 18, 1.2, h);
+      m.box(23, 26, 1.4, 1.4, 1.5, 'bwall', h, { mat: 'brick', cap: true }); // komín pece
       m.light(28, h + 2.2, 22, 0xffc070, 22, 16);
     }
     m.box(40, 33, 5, 0.8, 1.1, 'snowwall');
-    m.crate(16.5, 31, 1.4);
     m.tree(40, 21, 0.9);
 
     // ================================================================ JIH – skřítci
     // ---------------------------------------------------------------- Horní náměstí a radnice
-    m.hall(0, -31, 18, 10, 8);
+    // radnice: velká síň (průchozí), venkovní schody na plochou střechu s atikou
+    {
+      const x1 = -9, x2 = 9, z1 = -36, z2 = -26, h = 4.0;
+      m.rooms(x1, z1, x2, z2, {
+        h, mat: 'stone', color: '#d8cfbd', cap: false, floor: 'stone',
+        open: {
+          N: [D(0, 2.2, 2.6), W1(-5, 1.6), W1(5, 1.6)],
+          S: [D(0, 2.2, 2.6)],
+          W: [D(-31, 1.8, 2.5)],
+          E: [],
+        },
+      });
+      m.slab(x1, z1, x2, z2, h + 0.3, { mat: 'stone', color: '#a8a49c', snow: true });
+      const at = { y0: h + 0.3, t: 0.3, mat: 'stone', color: '#d8cfbd', cap: true };
+      m.wallX(x1, x2, z1 + 0.15, { ...at, h: 1.8 }); // jih vysoko – žádný výhled na spawn skřítků
+      m.wallX(x1, x2, z2 - 0.15, { ...at, h: 1.3 });
+      m.wallZ(z1 + 0.3, z2 - 0.3, x1 + 0.15, { ...at, h: 1.3 });
+      m.wallZ(z1 + 0.3, z2 - 0.3, x2 - 0.15, { ...at, h: 1.3, open: [{ at: -27.2, w: 1.6, h: 1.3, kind: 'gap' }] });
+      // schody podél východní fasády (stoupají na sever)
+      m.flight(9.75, -35.6, 'N', 1.5, 9, (h + 0.3) / 9, 0.9, 0, { mat: 'stone', color: '#9c968c' });
+      // uvnitř: zasedací stůl, bedny s dárky; na střeše komín jako kryt
+      m.box(0, -31, 5, 1.4, 0.9, 'crate');
+      m.gift(-7, -34.5, 1.1, 0, '#d2302f');
+      m.crate(7.2, -27.8, 1.1);
+      m.box(-3, -32, 1.2, 1.2, 1.4, 'bwall', h + 0.3, { mat: 'brick', cap: true });
+      m.hanglamp(-4, 3.3, -31, 0xffd090, 16, 11);
+      m.hanglamp(4, 3.3, -31, 0xffd090, 16, 11);
+    }
     m.box(-7, -12, 0.8, 5, 1.1, 'snowwall');
     m.box(7, -16, 0.8, 5, 1.1, 'snowwall');
     m.gift(-10, -20, 1.2, 0, '#d2302f');
-    m.gift(-10, -18.8, 1.2, 0, '#2fae5a');
     m.gift(10.5, -9, 1.2, 0, '#e6b422');
     m.candycane(-5.5, -24.8, 1);
     m.candycane(5.5, -24.8, 1);
     m.snowman(12, -21, -1.2);
-    for (const [x, z, l] of [[-12, -4, 1], [12, -4, 1], [-12, -23, 1], [12, -23, 0]]) m.lamp(x, z, !!l);
+    for (const [x, z, l] of [[-12, -4, 1], [12, -4, 1], [-12, -23, 1]]) m.lamp(x, z, !!l);
 
     // ---------------------------------------------------------------- brána s tunelem (náměstí → hřbitov A)
     {
@@ -201,9 +237,9 @@ export default {
         h: 3.2, y0: 3.4, mat: 'plaster', color: '#e6d8b8', cap: false,
         open: {
           N: [{ at: -23.2, w: 1.8, h: 2.4, kind: 'door' }],
-          E: [{ at: -19.5, w: 1.4, y0: 0.9, h: 1.3, kind: 'window' }, { at: -13, w: 1.4, y0: 0.9, h: 1.3, kind: 'window' }],
-          W: [{ at: -19.5, w: 1.4, y0: 0.9, h: 1.3, kind: 'window' }, { at: -13, w: 1.4, y0: 0.9, h: 1.3, kind: 'window' }],
-          S: [{ at: -20, w: 1.4, y0: 0.9, h: 1.3, kind: 'window' }],
+          E: [{ at: -19.5, w: 1.4, y0: 1.05, h: 1.15, kind: 'window' }, { at: -13, w: 1.4, y0: 1.05, h: 1.15, kind: 'window' }],
+          W: [{ at: -19.5, w: 1.4, y0: 1.05, h: 1.15, kind: 'window' }, { at: -13, w: 1.4, y0: 1.05, h: 1.15, kind: 'window' }],
+          S: [],
         },
       });
       m.slab(x1, -22, x2, -10, 6.6, { mat: 'planks', color: '#7a5a3a' });
@@ -228,11 +264,10 @@ export default {
       m.terrain(-54, -31, -50.5, -21, 0.9, 0, 'stone');
       m.flight(-49.3, -26, 'W', 3, 2, 0.45, 0.6, 0, { mat: 'stone', color: '#9c968c' });
       // náhrobky
-      for (const [x, z] of [[-46, -16], [-34, -16], [-31, -16], [-46, -36], [-43, -36], [-33, -37]]) m.box(x, z, 0.9, 0.35, 1.0, 'bwall', 0, { mat: 'stone', color: '#8e8a84', cap: true });
+      for (const [x, z] of [[-46, -16], [-31, -16], [-43, -36]]) m.box(x, z, 0.9, 0.35, 1.0, 'bwall', 0, { mat: 'stone', color: '#8e8a84', cap: true });
       m.tree(-44, -33, 1.2);
       m.gift(-36, -24, 1.2, 0, '#d2302f');
       m.gift(-34.8, -24, 1.2, 0, '#2f7dd2');
-      m.gift(-35.4, -24, 0.9, 1.2, '#e6b422');
       m.gift(-40, -20, 1.2, 0, '#2fae5a');
       m.box(-30, -30, 0.8, 4, 1.1, 'snowwall');
       m.crate(-47, -21, 1.4);
@@ -255,7 +290,6 @@ export default {
       m.hanglamp(-17, 3.0, -36);
     }
     // břeh na západě (pod lávkou)
-    m.box(-58, -6, 0.8, 5, 1.1, 'snowwall');
     m.box(-34, -6.5, 5, 0.8, 1.1, 'snowwall');
     m.box(-28, -3.5, 2.6, 1.4, 1.2, 'crate');
     m.lamp(-52, -9, true);
@@ -267,9 +301,9 @@ export default {
       m.rooms(x1, z1, x2, z2, {
         h: 6.6, mat: 'plaster', color: '#c8b890', cap: false,
         open: {
-          N: [{ at: 46, w: 4, h: 3.1, kind: 'gap' }, D(36), W1(32), W1(52), W1(57), W2(32), W2(36), W2(46), W2(52), W2(57)],
-          S: [{ at: 46, w: 4, h: 3.1, kind: 'gap' }, D(41), W1(52), W1(57), { at: 41, w: 1.6, y0: 3.4, h: 2.4, kind: 'door' }, { at: 52, w: 1.6, y0: 3.4, h: 2.4, kind: 'door' }, W2(57)],
-          W: [W1(-12), W2(-12)],
+          N: [{ at: 46, w: 4, h: 3.1, kind: 'gap' }, D(36), W1(32), W1(55), W2(32), W2(41), W2(55)],
+          S: [{ at: 46, w: 4, h: 3.1, kind: 'gap' }, D(41), { at: 41, w: 1.6, y0: 3.4, h: 2.4, kind: 'door' }, { at: 52, w: 1.6, y0: 3.4, h: 2.4, kind: 'door' }],
+          W: [],
           E: [],
         },
       });
@@ -283,8 +317,8 @@ export default {
       m.roof(x1, z1, x2, z2, 6.6, { color: '#6a2a20', gableColor: '#c8b890' });
       // pavlač
       m.slab(36.1, -17.6, 54, -16, 3.4, { t: 0.25, mat: 'planks', color: '#9a7452', snow: true });
-      m.railing(36.3, -17.52, 54, -17.52, 3.4, { mat: 'wood' });
-      m.railing(53.92, -17.6, 53.92, -16, 3.4, { mat: 'wood' });
+      m.railing(36.3, -17.52, 54, -17.52, 3.4, { mat: 'wood', h: 1.3 });
+      m.railing(53.92, -17.6, 53.92, -16, 3.4, { mat: 'wood', h: 1.3 });
       m.flight(29.8, -16.8, 'E', 1.6, 7, 3.4 / 7, 0.9, 0, { color: '#9a7452' });
       m.crate(32, -11, 1.2);
       m.crate(56, -13.5, 1.2);
@@ -311,16 +345,12 @@ export default {
       m.crate(37.8, -25, 1.2, 1.6);
       m.box(45, -34, 1.2, 4, 0.9, 'log');
       m.gift(50, -38, 1.2, 0, '#9b3fd2');
-      m.gift(51.2, -38, 1.2, 0, '#d2302f');
       m.gift(31.5, -21, 1.2, 0, '#2f7dd2');
       m.tree(51, -20, 1.0);
       m.lamp(30.5, -40, true);
-      m.lamp(52, -35, false);
     }
     // břeh na východě (ledový brod, průjezd)
-    m.box(56, -4, 0.8, 4, 1.1, 'snowwall');
     m.box(36, -6.8, 4, 0.8, 1.1, 'snowwall');
-    m.gift(22, -7.2, 1.2, 0, '#d2302f');
 
     // bloky mezi náměstím a dvorem
     m.house(21, -17, 14, 18, 6, { color: C[0] });
@@ -334,8 +364,6 @@ export default {
     m.house(58, -57, 12, 12, 5, { color: C[7] });
     m.box(-24, -44, 4, 0.8, 1.1, 'snowwall');
     m.box(24, -44, 4, 0.8, 1.1, 'snowwall');
-    m.gift(-46, -47, 1.2, 0, '#2fae5a');
-    m.gift(46, -45, 1.2, 0, '#e6b422');
     m.snowman(-12, -60, 0.3);
     m.snowman(12, -60, -0.3);
     for (const [x, z, l] of [[-30, -44, 1], [30, -44, 1], [-13.5, -43, 1], [13.5, -43, 1]]) m.lamp(x, z, !!l);

@@ -17,6 +17,7 @@ export const ACTIONS = [
   ['slot3', 'Nůž (cukrová hůlka)', 'Digit3'],
   ['slot4', 'Granáty (opakovaně = další druh)', 'Digit4'],
   ['nade', 'Rychlý výběr granátu', 'KeyG'],
+  ['airstrike', 'Nálet (za sérii zabití)', 'KeyT'],
   ['lastWeapon', 'Předchozí zbraň', 'KeyQ'],
   ['buy', 'Obchod', 'KeyB'],
   ['scoreboard', 'Tabulka skóre (držet)', 'Tab'],
@@ -59,6 +60,15 @@ export const settings = {
 };
 // starší uložené klávesy: sprint a tichá chůze nesmí sdílet klávesu
 if (settings.binds.walk === settings.binds.sprint) settings.binds.walk = DEFAULT_BINDS.walk === settings.binds.sprint ? 'KeyX' : DEFAULT_BINDS.walk;
+// nově přidané akce (např. nálet) nesmí převzít klávesu, kterou si hráč už dřív přiřadil jinam
+{
+  const saved = load('vs2_binds', {}) || {};
+  for (const [id] of ACTIONS) {
+    if (id in saved) continue;
+    const key = settings.binds[id];
+    if (Object.entries(saved).some(([o, k]) => o !== id && k === key)) settings.binds[id] = '';
+  }
+}
 if (!settings.cos || typeof settings.cos !== 'object') settings.cos = { skin: { E: 'classic', K: 'classic' }, wraps: {} };
 settings.cos.skin = { E: 'classic', K: 'classic', ...(settings.cos.skin || {}) };
 settings.cos.wraps = { ...(settings.cos.wraps || {}) };

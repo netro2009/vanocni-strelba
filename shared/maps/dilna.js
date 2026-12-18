@@ -18,17 +18,25 @@ export default {
     { name: 'průduch do balírny', x: -52, y: 0, z: -11, crouch: true },
     { name: 'galerie v balírně', x: -27, y: 3.0, z: -18 },
     { name: 'kancelář v hangáru', x: 34, y: 3.6, z: -40 },
-    { name: 'nakládací rampa', x: 18.5, y: 1.2, z: 8 },
+    { name: 'nakládací rampa', x: 17.5, y: 1.2, z: 6 },
+    { name: 'dispečink na rampě', x: 18.5, y: 1.2, z: 11 },
+    { name: 'střecha dispečinku', x: 18.0, y: 4.2, z: 12 },
     { name: 'střecha kontejneru (výskokem po bednách)', x: -42, y: 2.6, z: -2, jump: true },
     { name: 'sklad – uličky', x: -43.5, y: 0, z: 26 },
     { name: 'vrátnice', x: 1, y: 0, z: -29 },
+    { name: 'střecha vrátnice', x: -2, y: 3.7, z: -29 },
+    { name: 'kotelna – podesta', x: 55, y: 3.65, z: 16.5 },
+    { name: 'střecha kotelny (poklopem)', x: 44, y: 7.3, z: 22 },
+    { name: 'kotelna – přízemí', x: 44, y: 0, z: 10 },
+    { name: 'balírna – přízemí', x: -40, y: 0, z: -40 },
+    { name: 'hangár – přízemí', x: 46, y: 0, z: -40 },
   ],
   build(m) {
     const H = 58;
-    m.perimeter(H, 8, 'brickwall');
+    m.perimeter(H, 10, 'brickwall');
     const D = (at, w = 3, h = 3.2) => ({ at, w, h, kind: 'door' });
-    const HW = (at, w = 2.2, y0 = 4.6, h = 1.5) => ({ at, w, y0, h, kind: 'window' });
-    const WIN = (at, w = 1.6) => ({ at, w, y0: 1.1, h: 1.3, kind: 'window' });
+    const HW = (at, w = 2.2, y0 = 4.8, h = 1.15) => ({ at, w, y0, h, kind: 'window' });
+    const WIN = (at, w = 1.6) => ({ at, w, y0: 1.25, h: 1.15, kind: 'window' });
     const RAIL = { mat: 'metal' };
     const STEEL = { mat: 'metal', color: '#5a6068' };
 
@@ -88,7 +96,7 @@ export default {
         open: {
           N: [D(-47, 2.6), D(-33, 2.6)],
           S: [D(-42, 2.6)],
-          E: [D(21, 2.6), HW(14, 2, 3.6, 1.2), HW(28, 2, 3.6, 1.2)],
+          E: [D(21, 2.6), HW(14, 2, 3.65, 1.15), HW(28, 2, 3.65, 1.15)],
           W: [],
         },
       });
@@ -196,7 +204,24 @@ export default {
         h: 7, mat: 'brick', cap: false, floor: 'concrete',
         open: { W: [D(18), WIN(12), WIN(25)], S: [D(44), WIN(36)], N: [D(38), WIN(48)], E: [] },
       });
-      m.slab(x1, z1, x2, z2, 7.3, { t: 0.3, mat: 'metal', color: '#4a5058', snow: true });
+      // střecha s poklopem: dvě ramena ocelového schodiště u východní zdi (podesta 3,65)
+      m.slab(x1, z1, x2, z2, 7.3, { t: 0.3, mat: 'metal', color: '#4a5058', snow: true, holes: [[52.9, 7.6, 54.6, 14.6]] });
+      m.flight(55.5, 8.0, 'N', 1.5, 8, 3.65 / 8, 0.9, 0, STEEL);
+      m.slab(53.0, 15.2, 56.6, 17.6, 3.65, { t: 0.3, mat: 'grate' });
+      m.railing(53.0, 17.52, 56.6, 17.52, 3.65, RAIL);
+      m.railing(53.08, 15.2, 53.08, 17.6, 3.65, RAIL);
+      m.flight(53.75, 15.2, 'S', 1.5, 8, 3.65 / 8, 0.9, 3.65, STEEL);
+      m.railing(52.82, 9.0, 52.82, 14.6, 7.3, { mat: 'metal', h: 1.3 });
+      m.railing(52.9, 14.68, 54.6, 14.68, 7.3, { mat: 'metal', h: 1.3 });
+      // atika: sever vysoko (bez výhledu na spawn Krampusů), jinak po prsa
+      const at = { y0: 7.3, t: 0.3, mat: 'brick', cap: true };
+      m.wallX(x1, x2, z2 - 0.15, { ...at, h: 1.8 });
+      m.wallX(x1, x2, z1 + 0.15, { ...at, h: 1.3 });
+      m.wallZ(z1 + 0.3, z2 - 0.3, x1 + 0.15, { ...at, h: 1.8 });
+      m.wallZ(z1 + 0.3, z2 - 0.3, x2 - 0.15, { ...at, h: 1.3 });
+      m.box(35, 25, 1.8, 1.8, 7.0, 'bwall', 7.3, { mat: 'brick', cap: true }); // komín kotelny
+      m.box(44, 16, 3.2, 1.6, 1.5, 'machine', 7.3); // ventilátor na střeše (kryt, nedá se na něj vyskočit)
+      m.light(44, 9.5, 18, 0xffb070, 14, 14);
       m.tank(40, 13, 2.2, 6);
       m.tank(50, 23, 2.2, 6);
       m.tank(51, 12, 1.6, 4.5);
@@ -207,9 +232,27 @@ export default {
     }
 
     // ================================================================ východní dvůr a nakládací rampa
-    m.box(18.5, 8, 4, 16, 1.2, 'floor', 0, { mat: 'concrete', color: '#9a9690', snow: true });
+    m.box(18.5, 8, 4, 16, 1.2, 'floor', 0, { mat: 'concrete', color: '#9a9690' });
     m.flight(18.5, -2.1, 'N', 3.6, 3, 0.4, 0.7, 0, { mat: 'concrete' });
     m.flight(18.5, 18.1, 'S', 3.6, 3, 0.4, 0.7, 0, { mat: 'concrete' });
+    // dispečink na rampě (průchozí budka) s plochou střechou; schody na střechu po rampě (stoupají na sever)
+    {
+      const x1 = 16.5, x2 = 20.5, z1 = 9.0, z2 = 14.5, y0 = 1.2, h = 2.7;
+      m.rooms(x1, z1, x2, z2, {
+        y0, h, t: 0.3, mat: 'corrugated', color: '#c8a040', cap: false,
+        open: { N: [D(18.5, 1.6, 2.3)], W: [D(11.75, 1.6, 2.3)], E: [WIN(11.75, 1.6)], S: [] },
+      });
+      m.slab(x1, z1, x2, z2, y0 + h + 0.3, { t: 0.3, mat: 'metal', color: '#5a6470', snow: true });
+      const top = y0 + h + 0.3;
+      const at = { y0: top, t: 0.25, mat: 'metal', color: '#6a7078', cap: true };
+      m.wallX(x1, x2, z2 - 0.125, { ...at, h: 1.8 });
+      m.wallX(x1, x2, z1 + 0.125, { ...at, h: 1.3, open: [{ at: 19.8, w: 1.3, h: 1.3, kind: 'gap' }] });
+      m.wallZ(z1 + 0.25, z2 - 0.25, x1 + 0.125, { ...at, h: 1.3 });
+      m.wallZ(z1 + 0.25, z2 - 0.25, x2 - 0.125, { ...at, h: 1.3 });
+      m.flight(19.8, 3.8, 'N', 1.2, 6, (top - y0) / 6, 0.8, y0, STEEL);
+      m.box(17.3, 13.6, 1.2, 0.8, 0.9, 'crate', y0);
+      m.hanglamp(18.5, 3.5, 11.75, 0xffe0b0, 5, 6);
+    }
     m.container(25, -5, 2.6, 6.5, '#2f7dd2');
     m.container(37, -2, 6.5, 2.6, '#c8102e');
     m.container(37, -2, 6.5, 2.6, '#8d5aa6', 2.6);
@@ -217,7 +260,7 @@ export default {
     m.crate(31, -3.7, 1.2);
     m.crate(31, -3.7 + 1.2, 1.2);
     m.crate(44, 2.5, 1.4);
-    m.wallX(16, 28, -13, { h: 4, t: 0.4, mat: 'brick', open: [D(22, 2, 2.6)] });
+    m.wallX(16, 28, -13, { h: 7.5, t: 0.4, mat: 'brick', open: [D(22, 2, 2.6)] });
     for (const [x, z, l] of [[28, 3, 1], [46, -11, 1], [55, 2, 0]]) m.lamp(x, z, !!l);
 
     // ================================================================ hangár se saněmi – stanoviště B
@@ -236,8 +279,8 @@ export default {
       m.roof(x1, z1, x2, z2, 8.3, { color: '#3a4450', gable: 'corrugated', gableColor: '#5a6a7a', roofH: 2.0, alongX: false, chimney: false });
       // kancelář mistra v patře (JZ roh)
       m.slab(28.4, -43.6, 40, -37, 3.6, { t: 0.3, mat: 'planks', color: '#8a6a48' });
-      m.wallX(28.4, 40, -37.15, { y0: 3.6, h: 3.0, t: 0.3, mat: 'plaster', color: '#d8d0c0', cap: false, open: [{ at: 31, w: 1.6, y0: 0.9, h: 1.2, kind: 'window' }, { at: 34.5, w: 1.6, y0: 0.9, h: 1.2, kind: 'window' }, { at: 38.5, w: 1.6, h: 2.4, kind: 'door' }] });
-      m.wallZ(-43.6, -37.3, 39.85, { y0: 3.6, h: 3.0, t: 0.3, mat: 'plaster', color: '#d8d0c0', cap: false, open: [{ at: -40.5, w: 1.6, y0: 0.9, h: 1.2, kind: 'window' }] });
+      m.wallX(28.4, 40, -37.15, { y0: 3.6, h: 3.0, t: 0.3, mat: 'plaster', color: '#d8d0c0', cap: false, open: [{ at: 31, w: 1.6, y0: 0.95, h: 1.15, kind: 'window' }, { at: 34.5, w: 1.6, y0: 0.95, h: 1.15, kind: 'window' }, { at: 38.5, w: 1.6, h: 2.4, kind: 'door' }] });
+      m.wallZ(-43.6, -37.3, 39.85, { y0: 3.6, h: 3.0, t: 0.3, mat: 'plaster', color: '#d8d0c0', cap: false, open: [{ at: -40.5, w: 1.6, y0: 0.95, h: 1.15, kind: 'window' }] });
       m.box(39.6, -37.3, 0.4, 0.4, 3.3, 'bwall', 0, { mat: 'metal', color: '#4a5058', cap: false });
       // schodiště a podesta před kanceláří
       m.slab(37, -37, 40, -35.6, 3.6, { t: 0.3, mat: 'grate' });
@@ -265,9 +308,17 @@ export default {
       const x1 = -6, x2 = 8, z1 = -34, z2 = -24;
       m.rooms(x1, z1, x2, z2, {
         h: 3.4, mat: 'plaster', color: '#c8b890', cap: false,
-        open: { W: [D(-29, 1.8, 2.5)], E: [D(-29, 1.8, 2.5)], N: [D(1, 1.8, 2.5), WIN(-3), WIN(5)], S: [WIN(-2), WIN(4)] },
+        open: { W: [D(-29, 1.8, 2.5)], E: [D(-29, 1.8, 2.5)], N: [D(-3, 1.8, 2.5)], S: [WIN(-2), WIN(4)] },
       });
       m.slab(x1, z1, x2, z2, 3.7, { t: 0.3, mat: 'concrete', color: '#9a9690', snow: true });
+      // plochá střecha s atikou; venkovní schody podél severní fasády (stoupají na západ)
+      const at = { y0: 3.7, t: 0.3, mat: 'plaster', color: '#c8b890', cap: true };
+      m.wallX(x1, x2, z1 + 0.15, { ...at, h: 1.8 }); // jih vysoko – bez výhledu na spawn skřítků
+      m.wallX(x1, x2, z2 - 0.15, { ...at, h: 1.3, open: [{ at: 0.75, w: 1.6, h: 1.3, kind: 'gap' }] });
+      m.wallZ(z1 + 0.3, z2 - 0.3, x1 + 0.15, { ...at, h: 1.3 });
+      m.wallZ(z1 + 0.3, z2 - 0.3, x2 - 0.15, { ...at, h: 1.3 });
+      m.flight(7.5, -23.25, 'W', 1.4, 8, 3.7 / 8, 0.9, 0, { mat: 'concrete' });
+      m.box(4, -31, 1.4, 1.4, 1.5, 'bwall', 3.7, { mat: 'brick', cap: true }); // komínek
       m.crate(-3.5, -31.5, 1.2);
       m.crate(5.5, -26.5, 1.0);
       m.hanglamp(1, 2.9, -29, 0xffe0b0, 12, 8);

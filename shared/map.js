@@ -3,8 +3,9 @@
 import vesnice from './maps/vesnice.js';
 import dilna from './maps/dilna.js';
 import jezero from './maps/jezero.js';
+import betlem from './maps/betlem.js';
 
-export const MAPS = { vesnice, dilna, jezero };
+export const MAPS = { vesnice, dilna, jezero, betlem };
 export const MAP_IDS = Object.keys(MAPS);
 export const DEFAULT_MAP = 'vesnice';
 
@@ -34,40 +35,70 @@ function subtractRect(r, h) {
 // Zeď s otvory: rozdělí se na svislé pruhy podle hran otvorů a v každém pruhu na plné úseky.
 function wallRun(axis, u1, u2, c, o) {
   const h = o.h ?? 3, y0 = o.y0 ?? 0, t = o.t ?? 0.4;
-  const opens = (o.open || []).map((p) => ({ a: p.at - p.w / 2, b: p.at + p.w / 2, y0: y0 + (p.y0 ?? 0), y1: y0 + (p.y0 ?? 0) + p.h, kind: p.kind || (p.y0 ? 'window' : 'door') }));
+  const opens = (o.open || []).map((p) => ({ a: p.at - p.w / 2, b: p.at + p.w / 2, y0: y0 + (p.y0 ?? 0), y1: y0 + (p.y0 ?? 0) + p.h, kind: p.kind || (p.y0 ? 'window' : 'door'), plain: p.plain, arch: p.arch }));
   const cuts = new Set([u1, u2]);
   for (const p of opens) { if (p.a > u1 && p.a < u2) cuts.add(p.a); if (p.b > u1 && p.b < u2) cuts.add(p.b); }
   const us = [...cuts].sort((p, q) => p - q);
   const extra = { mat: o.mat || 'plaster', color: o.color, cap: o.cap !== false };
   const out = [];
+  // a) svislé pruhy podle hran otvorů
+  const colRects = [];
   for (let i = 0; i < us.length - 1; i++) {
     const a = us[i], b = us[i + 1];
     if (b - a < 0.01) continue;
     const m = (a + b) / 2;
     const hits = opens.filter((p) => p.a <= m && p.b >= m).sort((p, q) => p.y0 - q.y0);
     let y = y0;
-    const solids = [];
     for (const p of hits) {
-      if (p.y0 > y + 0.01) solids.push([y, Math.min(p.y0, y0 + h)]);
+      if (p.y0 > y + 0.01) colRects.push([a, b, y, Math.min(p.y0, y0 + h)]);
       y = Math.max(y, p.y1);
     }
-    if (y < y0 + h - 0.01) solids.push([y, y0 + h]);
-    for (const [s0, s1] of solids) {
-      if (s1 - s0 < 0.02) continue;
-      const len = b - a;
-      const box = axis === 'x'
-        ? { min: [a, s0, c - t / 2], max: [b, s1, c + t / 2] }
-        : { min: [c - t / 2, s0, a], max: [c + t / 2, s1, b] };
-      const bx = { ...box, k: o.k || 'bwall', v: true, ...extra };
-      if (s1 < y0 + h - 0.01) bx.cap = false; // pod otvorem (parapet) – žádný sníh nahoře uvnitř
-      BOXES.push(bx);
-      out.push(bx);
-      void len;
+    if (y < y0 + h - 0.01) colRects.push([a, b, y, y0 + h]);
+  }
+  // b) vodorovné pásy (parapety a nadpraží přes víc oken jedním kvádrem), sousední stejné pásy se slučují
+  const ysSet = new Set([y0, y0 + h]);
+  for (const p of opens) { for (const v of [p.y0, p.y1]) if (v > y0 + 0.01 && v < y0 + h - 0.01) ysSet.add(v); }
+  const ys = [...ysSet].sort((p, q) => p - q);
+  const bandRects = [];
+  let active = new Map();
+  for (let k = 0; k < ys.length - 1; k++) {
+    const ya = ys[k], yb = ys[k + 1];
+    if (yb - ya < 0.01) continue;
+    const ym = (ya + yb) / 2;
+    let segs = [[u1, u2]];
+    for (const p of opens) {
+      if (!(p.y0 < ym && p.y1 > ym)) continue;
+      const nx = [];
+      for (const [sa, sb] of segs) {
+        if (p.b <= sa || p.a >= sb) { nx.push([sa, sb]); continue; }
+        if (p.a > sa) nx.push([sa, p.a]);
+        if (p.b < sb) nx.push([p.b, sb]);
+      }
+      segs = nx;
     }
+    const next = new Map();
+    for (const [sa, sb] of segs) {
+      if (sb - sa < 0.01) continue;
+      const key = sa.toFixed(4) + ':' + sb.toFixed(4);
+      const r = active.get(key);
+      if (r && Math.abs(r[3] - ya) < 1e-6) { r[3] = yb; next.set(key, r); } else { const nr = [sa, sb, ya, yb]; bandRects.push(nr); next.set(key, nr); }
+    }
+    active = next;
+  }
+  const rects = bandRects.length < colRects.length ? bandRects : colRects;
+  for (const [a, b, s0, s1] of rects) {
+    if (s1 - s0 < 0.02) continue;
+    const box = axis === 'x'
+      ? { min: [a, s0, c - t / 2], max: [b, s1, c + t / 2] }
+      : { min: [c - t / 2, s0, a], max: [c + t / 2, s1, b] };
+    const bx = { ...box, k: o.k || 'bwall', v: true, ...extra };
+    if (s1 < y0 + h - 0.01) bx.cap = false; // pod otvorem (parapet) – žádný sníh nahoře uvnitř
+    BOXES.push(bx);
+    out.push(bx);
   }
   for (const p of opens) {
     if (p.b <= u1 || p.a >= u2) continue;
-    DECOR.push({ k: 'opening', ax: axis, c, u0: Math.max(p.a, u1), u1: Math.min(p.b, u2), y0: p.y0, y1: Math.min(p.y1, y0 + h), t, kind: p.kind, mat: extra.mat, wallTop: y0 + h });
+    DECOR.push({ k: 'opening', ax: axis, c, u0: Math.max(p.a, u1), u1: Math.min(p.b, u2), y0: p.y0, y1: Math.min(p.y1, y0 + h), t, kind: p.kind, mat: extra.mat, wallTop: y0 + h, plain: !!(p.plain || o.plain), arch: !!p.arch });
   }
   return out;
 }
@@ -145,6 +176,32 @@ function makeApi() {
       }
     },
     rock(cx, cz, w, d, h) { return api.box(cx, cz, w, d, h, 'rock'); },
+    // ---------------------------------------------------------- pouštní městečko (Betlém)
+    // Plný dům s plochou střechou (jeden kvádr; okna, dveře a kopule jsou jen malované).
+    dhouse(cx, cz, w, d, h, o = {}) { return api.box(cx, cz, w, d, h, 'dhouse', 0, { color: o.color, style: o.style, dome: !!o.dome }); },
+    // Palma: kmen je kolizní sloupek, listy nahoře jen vzhled (kulky projdou).
+    palm(x, z, s = 1, lights = true) {
+      DECOR.push({ k: 'palm', x, z, s, lights });
+      api.collider(x, z, 0.6, 0.6, 5.8 * s);
+    },
+    lantern(x, y, z, o = {}) { DECOR.push({ k: 'lantern', x, y, z, glass: o.glass, color: o.color, intensity: o.intensity, dist: o.dist }); },
+    // Markýza nad hlavou (jen vzhled); side = strana obdélníku u zdi (výš).
+    awning(x1, z1, x2, z2, y, side, color = '#b8322a', lights = false) { DECOR.push({ k: 'awning', x1: Math.min(x1, x2), z1: Math.min(z1, z2), x2: Math.max(x1, x2), z2: Math.max(z1, z2), y, side, color, lights }); },
+    // Studna: kamenný věnec (kryt do pasu) a dva sloupky rumpálu (stříška je až nad hlavou stojícího na okraji).
+    well(x, z) {
+      DECOR.push({ k: 'well', x, z });
+      api.collider(x, z, 2.0, 2.0, 0.95);
+      for (const s of [-1, 1]) api.collider(x + s * 0.88, z, 0.2, 0.2, 3.05);
+    },
+    // Jesle (dřevěný žlab se slámou).
+    manger(x, z, rot = 0) {
+      DECOR.push({ k: 'manger', x, z, rot });
+      const along = Math.abs(Math.sin(rot)) < 0.5;
+      api.collider(x, z, along ? 1.9 : 0.9, along ? 0.9 : 1.9, 0.85);
+    },
+    hay(cx, cz, w, d, h, y0 = 0) { return api.box(cx, cz, w, d, h, 'hay', y0); },
+    // Zamrzlý vodopád: ledová záclona na jižní stěně skalního prahu (jen vzhled).
+    icefall(x1, x2, z, top) { DECOR.push({ k: 'icefall', x1, x2, z, top }); },
     sleigh(x, z, rot = 0) {
       DECOR.push({ k: 'sleigh', x, z, rot });
       const along = Math.abs(Math.sin(rot)) > 0.5;

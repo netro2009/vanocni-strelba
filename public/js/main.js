@@ -4,7 +4,7 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
-import { PLAYER, WEAPONS, TEAMS, SHOP, ROUND, NADES } from '/shared/constants.js';
+import { PLAYER, WEAPONS, TEAMS, SHOP, ROUND, NADES, AIRSTRIKE } from '/shared/constants.js';
 import { MAPS, WORLD, loadMap, DEFAULT_MAP } from '/shared/map.js';
 import { movePlayer, isFree, raycastWorld, lineOfSight, onIce, simulateThrow, raySphere } from '/shared/physics.js';
 import { buildWorld, DOT_TEX } from './world.js';
@@ -14,6 +14,7 @@ import { openLocker, closeLocker } from './locker.js';
 import { settings, saveSetting, resetBinds, actionsFor, keyName, kbd } from './settings.js';
 import * as hud from './hud.js';
 import * as sfx from './audio.js';
+import { createAirstrikeFx } from './airstrike.js';
 
 const $ = (id) => document.getElementById(id);
 const INTERP_DELAY = 100; // ms
@@ -42,7 +43,10 @@ function pixelRatio() {
 function setupRendering() {
   renderer.setPixelRatio(pixelRatio());
   renderer.setSize(window.innerWidth, window.innerHeight);
-  if (composer) { composer.dispose(); composer = null; bloom = null; }
+  if (composer) {
+    for (const ps of composer.passes) if (ps.dispose) ps.dispose();
+    composer.dispose(); composer = null; bloom = null;
+  }
   if (settings.quality === 'high') {
     composer = new EffectComposer(renderer);
     composer.setPixelRatio(pixelRatio());
@@ -70,6 +74,7 @@ function setMap(id) {
   loadMap(id);
   rebuildWorld();
   clearSmokes();
+  airFx.clear();
 }
 
 window.addEventListener('resize', () => {
@@ -168,6 +173,7 @@ scene.add(bombLight);
 
 // ---------------------------------------------------------------- efekty
 const effects = [];
+const airFx = createAirstrikeFx(scene);
 const tracerMat = new THREE.LineBasicMaterial({ color: 0xfff2c0, transparent: true, opacity: 0.9 });
 function addTracer(from, to) {
   const geo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(...from), new THREE.Vector3(to[0], to[1], to[2])]);
@@ -385,7 +391,14 @@ function playerById(id) { return S.last ? S.last.pl.find((p) => p.i === id) || n
 function onMessage(m) {
   switch (m.t) {
     case 'welcome': S.id = m.id; if (m.map) setMap(m.map); break;
-    case 'full': $('menu-status').textContent = 'Server je plný (max. 20 hráčů).'; break;
+    case 'full':
+      S.joined = false;
+      $('menu').classList.remove('hidden');
+      $('hud').classList.add('hidden');
+      if (touch) touch.setVisible(false);
+      if (document.pointerLockElement) document.exitPointerLock();
+      $('menu-status').textContent = 'Server je plný (max. 20 hráčů). Zkus to za chvíli znovu.';
+      break;
     case 'snap': onSnap(m.s, m.me); break;
     case 'pong': S.rtt = performance.now() - m.c; break;
     case 'shot': onRemoteShot(m); break;
@@ -438,8 +451,16 @@ function onMessage(m) {
       if (r) addSparkles([r.pos[0], r.pos[1] + 1, r.pos[2]], 16);
       break;
     }
+    case 'air':
+      airFx.start(m, S.team);
+      break;
+    case 'airReady':
+      hud.centerMsg(`✈️ Nálet připraven! ${TOUCH ? 'Ťukni na ✈️' : 'Zamiř a stiskni ' + kbd('airstrike')}`, '', 3500);
+      sfx.buy();
+      break;
     case 'boom':
       addExplosion([m.x, m.y, m.z], m.k === 'bomb');
+      if (m.k === 'air') addExplosion([m.x, m.y + 0.6, m.z], false);
       sfx.boom([m.x, m.y, m.z], m.k === 'bomb');
       if (Math.hypot(m.x - camera.position.x, m.z - camera.position.z) < (m.k === 'bomb' ? 30 : 14)) S.punch += 0.05;
       break;
@@ -448,6 +469,7 @@ function onMessage(m) {
       break;
     case 'flash': onFlash(m); break;
     case 'round':
+      airFx.clear();
       sfx.jingle();
       hud.centerMsg(`Kolo ${m.n} – nakupuj!`, '', 2500);
       S.pending = [];
@@ -510,6 +532,9 @@ function onSnap(s, me) {
   else S.timeOffset += (est - S.timeOffset) * 0.02;
   S.snaps.push({ time: s.time, map: new Map(s.pl.map((p) => [p.i, p])), g: s.g });
   while (S.snaps.length > 40) S.snaps.shift();
+  if (s.st === 'warmup' && S.roundState !== 'warmup') airFx.clear(); // server zrušil nálety
+  const newRound = s.rn !== S.lastRn || s.map !== S.lastMap;
+  S.lastRn = s.rn; S.lastMap = s.map;
   S.last = s;
   S.me = me;
   S.roundState = s.st;
@@ -524,7 +549,7 @@ function onSnap(s, me) {
     S.tp = me.tp;
     S.pos.x = mine.x; S.pos.y = mine.y; S.pos.z = mine.z;
     S.vel.x = S.vel.y = S.vel.z = 0;
-    if (S.alive && !S.wasAlive) { S.yaw = mine.yw; S.pitch = 0; }
+    if (S.alive && (!S.wasAlive || newRound)) { S.yaw = isFinite(me.syw) ? me.syw : mine.yw; S.pitch = 0; }
     S.crouch = false; S.crouchWant = false;
   }
   if (S.alive && !S.wasAlive) {
@@ -629,11 +654,32 @@ function pressAction(a) {
     case 'locker': openOverlay('locker'); break;
     case 'chat': openChat(); break;
     case 'scoreboard': $('scoreboard').classList.remove('hidden'); break;
+    case 'airstrike': callAirstrike(); break;
     case 'help':
       S.helpOverride = !hud.el.keyhelp.classList.contains('hidden') ? false : true;
       break;
     default:
   }
+}
+// nálet: cíl = místo, kam míří zaměřovač (nebo bod před hráčem, když míří do nebe)
+function callAirstrike() {
+  const me = S.me;
+  if (!S.alive || !me) return;
+  if (me.air && S.roundState === 'freeze') { hud.notice('Nálet můžeš přivolat až po skončení nákupního času.'); return; }
+  if (!me.air) {
+    hud.notice(`Nálet získáš za ${AIRSTRIKE.streak} zabití v řadě bez vlastní smrti (teď ${me.ks || 0}/${AIRSTRIKE.streak}).`);
+    return;
+  }
+  const o = eyePos();
+  const d = aimDir(0);
+  const hit = raycastWorld(o, [d.x, d.y, d.z], AIRSTRIKE.maxRange);
+  let x, z;
+  if (hit.hit) { x = o[0] + d.x * hit.t; z = o[2] + d.z * hit.t; }
+  else {
+    const h = Math.hypot(d.x, d.z) || 1;
+    x = o[0] + d.x / h * 45; z = o[2] + d.z / h * 45;
+  }
+  send({ t: 'air', x, z });
 }
 function releaseAction(a) {
   if (a === 'scoreboard') $('scoreboard').classList.add('hidden');
@@ -773,6 +819,7 @@ if (TOUCH) {
     onMenu: () => openOverlay('pause'),
     onChat: () => openChat(),
     onJumpPress: () => { S.jumpBuffer = performance.now(); },
+    onAir: () => { if (S.alive) callAirstrike(); },
     onLayoutChange: (l) => { settings.touchLayout = l; saveSetting('touchLayout'); },
   }, { layout: settings.touchLayout });
   touch.setVisible(false);
@@ -819,6 +866,7 @@ function updateTouchContext() {
     hasNades: NADES.some((n) => nd[n] > 0),
     useLabel,
     isNade: !!(w && w.type === 'nade'),
+    hasAir: !!(me && me.air && S.alive),
   });
 }
 
@@ -891,7 +939,8 @@ $('chat-input').addEventListener('blur', () => { if (S.overlay === 'chat') setTi
 
 function renderMapMenu() {
   if (!S.last) return;
-  const key = JSON.stringify(S.last.vt) + S.last.map + (S.me && S.me.vote);
+  const mc = S.last.mc;
+  const key = JSON.stringify(S.last.vt) + S.last.map + (S.me && S.me.vote) + S.last.pl.length + S.last.st + (mc ? mc.id + (mc.tl >= 0 ? Math.ceil(mc.tl) : 'r') : '');
   if (key === S.lastMapKey) return;
   S.lastMapKey = key;
   hud.renderMapVote(S.last, S.me ? S.me.vote : null);
@@ -940,6 +989,12 @@ function tryFullscreen() {
 }
 document.querySelectorAll('#menu [data-team]').forEach((b) => b.addEventListener('click', () => startGame(b.dataset.team)));
 document.querySelectorAll('#team-menu [data-switch]').forEach((b) => b.addEventListener('click', () => {
+  if (!S.joined) { // volba týmu z menu před vstupem do hry = vstup do hry
+    $('team-menu').classList.add('hidden');
+    S.overlay = null;
+    startGame(b.dataset.switch);
+    return;
+  }
   send({ t: 'team', team: b.dataset.switch });
   closeOverlay();
 }));
@@ -1290,6 +1345,7 @@ function destroyRemote(r) {
   scene.remove(r.model.root);
   scene.remove(r.flashSprite);
   r.flashSprite.material.dispose();
+  if (r.tag && r.tag.material) { if (r.tag.material.map) r.tag.material.map.dispose(); r.tag.material.dispose(); }
   disposeModel(r.model);
 }
 function getRemote(p) {
@@ -1565,6 +1621,7 @@ function updateHud() {
   const s = S.last, me = S.me;
   if (!s || !me) return;
   hud.updateTop(s, s.pl);
+  hud.mapChangeBanner(s);
   const ammo = predictedAmmo();
   const mine = s.pl.find((p) => p.i === S.id);
   hud.updateStatus(me, S.alive, { current: S.current, mag: ammo.mag, res: ammo.res, hasBomb: S.alive && !!(mine && mine.b), touch: TOUCH });
@@ -1589,6 +1646,20 @@ function updateHud() {
   stam.classList.toggle('show', S.alive && S.stamina < 0.995);
   stam.classList.toggle('low', S.exhausted);
   $('stamina-fill').style.width = (S.stamina * 100).toFixed(1) + '%';
+  // nálet: série zabití / připravený nálet
+  const airInd = $('air-ind');
+  const airKey = S.alive && me.air ? 'R' : S.alive && me.ks > 0 ? 'S' + me.ks : '';
+  if (airInd.dataset.k !== airKey) {
+    airInd.dataset.k = airKey;
+    airInd.classList.toggle('hidden', !airKey);
+    airInd.classList.toggle('ready', airKey === 'R');
+    if (airKey === 'R') airInd.innerHTML = `✈️ Nálet připraven · ${TOUCH ? 'ťukni na ✈️' : kbd('airstrike')}`;
+    else if (airKey) {
+      let pips = '';
+      for (let i = 0; i < AIRSTRIKE.streak; i++) pips += `<span class="pip${i < me.ks ? ' on' : ''}"></span>`;
+      airInd.innerHTML = `✈️ Série${pips}`;
+    }
+  }
 
   // kontextové nápovědy kláves
   const prompts = [];
@@ -1663,6 +1734,7 @@ function frame() {
     updateViewModel(dt, time);
     updateTrajectory();
     updateEffects(dt);
+    airFx.update(dt);
     if (world) world.update(dt, time, camera.position);
     updateHud();
     hud.updateFlash();

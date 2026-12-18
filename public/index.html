@@ -27,6 +27,8 @@
     <div id="flashbang"></div>
     <div id="dmg-dirs"></div>
     <div id="stamina" title="Výdrž pro sprint"><div id="stamina-fill"></div></div>
+    <div id="air-ind" class="hidden"></div>
+    <div id="map-change" class="hidden"></div>
 
     <canvas id="radar" width="180" height="180"></canvas>
     <div id="fps" class="hidden"></div>
@@ -144,7 +146,7 @@
   <div id="map-menu" class="overlay hidden">
     <div class="panel wide">
       <h2>🗺 Hlasování o mapě</h2>
-      <p class="sub small">Při rozcvičce se mapa změní hned, jakmile pro ni hlasuje většina hráčů. Během zápasu vyhraje mapa s nejvíce hlasy po jeho konci.</p>
+      <p class="sub small" id="map-status"></p>
       <div id="map-list"></div>
       <button class="ghost close-btn">Zavřít</button>
     </div>

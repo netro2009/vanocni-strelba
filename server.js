@@ -5,7 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import {
-  TICK_RATE, PLAYER, TEAMS, OTHER_TEAM, WEAPONS, NADES, EQUIPMENT, ROUND, ECON, BOMB, hitbox,
+  TICK_RATE, PLAYER, TEAMS, OTHER_TEAM, WEAPONS, NADES, EQUIPMENT, SHOP, ROUND, ECON, BOMB, AIRSTRIKE, hitbox,
 } from './shared/constants.js';
 import { SPAWNS, SITES, BUY_ZONES, WORLD, MAPS, MAP_IDS, DEFAULT_MAP, loadMap } from './shared/map.js';
 import {
@@ -41,6 +41,7 @@ function serveStatic(req, res) {
   } catch {
     res.writeHead(400); res.end('Bad request'); return;
   }
+  if (pathname.includes('\0')) { res.writeHead(400); res.end('Bad request'); return; }
   if (pathname === '/health') {
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({ ok: true, players: game.players.size }));
@@ -67,6 +68,7 @@ function serveStatic(req, res) {
 // ---------------------------------------------------------------- pomocné funkce
 const r2 = (v) => Math.round(v * 100) / 100;
 const r3 = (v) => Math.round(v * 1000) / 1000;
+const MAP_CHANGE_DELAY = 5; // s – odpočet změny mapy v rozcvičce
 const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const dist2D = (ax, az, bx, bz) => Math.hypot(ax - bx, az - bz);
@@ -102,6 +104,8 @@ class Game {
     this.lastTick = Date.now();
     this.roundWinner = null;
     this.smokes = [];
+    this.strikes = [];
+    this.mapChange = null; // { id, at } – schválená změna mapy
     this.mapId = DEFAULT_MAP;
     loadMap(this.mapId);
   }
@@ -141,6 +145,7 @@ class Game {
     if (p.hasBomb) this.dropBomb(p);
     this.players.delete(p.id);
     if (p.joined) this.broadcast({ t: 'chat', sys: true, m: `${p.name} odešel ze hry.` });
+    if (p.joined) this.checkVotes();
   }
 
   teamPlayers(team) {
@@ -218,7 +223,7 @@ class Game {
   spawnPlayer(p) {
     if (!p.team) return;
     const s = this.spawnPoint(p);
-    p.x = s.x; p.y = 0; p.z = s.z; p.yaw = s.yaw; p.pitch = 0; p.crouch = false;
+    p.x = s.x; p.y = 0; p.z = s.z; p.yaw = s.yaw; p.spawnYaw = s.yaw; p.pitch = 0; p.crouch = false;
     p.alive = true;
     p.hp = PLAYER.maxHp;
     if (p.freshLoadout) this.resetLoadout(p);
@@ -233,6 +238,7 @@ class Game {
     p.use = false;
     p.history = [];
     p.lastInput = this.now();
+    p.moveBudget = 1.2;
     p.killedBy = null;
     if (this.state === 'warmup') p.money = ECON.warmupMoney;
     p.tp++;
@@ -249,6 +255,8 @@ class Game {
       p.money = ECON.startMoney;
       p.kills = 0;
       p.deaths = 0;
+      p.streak = 0;
+      p.air = 0;
       p.freshLoadout = true;
       p.alive = false;
     }
@@ -262,6 +270,7 @@ class Game {
     this.stateEnd = this.now() + ROUND.freezeTime * 1000;
     this.grenades = [];
     this.smokes = [];
+    this.strikes = [];
     this.bomb = { state: 'none', x: 0, y: 0, z: 0, explodeAt: 0, site: null };
     this.roundWinner = null;
     for (const p of this.players.values()) {
@@ -317,10 +326,13 @@ class Game {
 
   goWarmup(msg) {
     this.state = 'warmup';
+    // schválená změna mapy čekala na konec kola – v rozcvičce proběhne po odpočtu
+    if (this.mapChange && !this.mapChange.at) this.mapChange.at = this.now() + MAP_CHANGE_DELAY * 1000;
     this.pendingStart = 0;
     this.score = { E: 0, K: 0 };
     this.grenades = [];
     this.smokes = [];
+    this.strikes = [];
     this.bomb = { state: 'none', x: 0, y: 0, z: 0, explodeAt: 0, site: null };
     for (const p of this.players.values()) {
       p.hasBomb = false;
@@ -345,6 +357,7 @@ class Game {
     if (!msg || typeof msg.t !== 'string') return;
     if (msg.t === 'join') {
       if (p.joined) return;
+      if (this.joinedCount() >= MAX_PLAYERS) { this.send(p, { t: 'full' }); return; }
       p.joined = true;
       p.name = cleanName(msg.name);
       p.cos = cleanCosmetics(msg.cos);
@@ -360,9 +373,20 @@ class Game {
       case 'switch': return this.onSwitch(p, msg.w);
       case 'buy': return this.onBuy(p, msg.item);
       case 'throw': return this.onThrow(p, msg);
-      case 'team': return this.setTeam(p, msg.team);
+      case 'team': { // omezení frekvence (každá změna rozesílá zprávu všem)
+        const n = Date.now();
+        if (n - (p.lastTeam || 0) < 1000) return;
+        p.lastTeam = n;
+        return this.setTeam(p, msg.team);
+      }
       case 'cos': p.cos = cleanCosmetics(msg.cos); return;
-      case 'vote': return this.onVote(p, msg.map);
+      case 'vote': {
+        const n = Date.now();
+        if (n - (p.lastVote || 0) < 400) return;
+        p.lastVote = n;
+        return this.onVote(p, msg.map);
+      }
+      case 'air': return this.onAir(p, msg);
       case 'chat': return this.onChat(p, msg);
       case 'ping':
         if (isNum(msg.r)) p.ping = clamp(Math.round(msg.r), 0, 9999);
@@ -382,7 +406,10 @@ class Game {
     const now = this.now();
     const dt = (now - p.lastInput) / 1000;
     p.lastInput = now;
-    const maxMove = 11.5 * Math.min(dt, 1) + 1.2; // sprint 8,4 m/s × nůž 1,05 + rezerva
+    // pohybový rozpočet: přibývá 11,5 m/s (sprint 8,4 m/s × nůž 1,05 + rezerva), max. 4 m do zásoby,
+    // takže častější zprávy nedovolí rychlejší pohyb
+    p.moveBudget = Math.min(4, (p.moveBudget ?? 1.2) + 11.5 * Math.min(dt, 1));
+    const maxMove = p.moveBudget;
     const moved = Math.hypot(m.x - p.x, m.z - p.z);
     const nx = clamp(m.x, -WORLD.half + 1, WORLD.half - 1);
     const nz = clamp(m.z, -WORLD.half + 1, WORLD.half - 1);
@@ -398,6 +425,7 @@ class Game {
       p.tp++;
       return;
     }
+    p.moveBudget -= moved;
     p.x = nx; p.y = ny; p.z = nz; p.crouch = crouch;
   }
 
@@ -413,7 +441,7 @@ class Game {
   owns(p, w) {
     if (w === 'knife') return true;
     if (NADES.includes(w)) return p.nades[w] > 0;
-    return !!w && (w === p.primary || w === p.secondary);
+    return !!w && Object.hasOwn(WEAPONS, w) && (w === p.primary || w === p.secondary);
   }
 
   startReload(p) {
@@ -426,7 +454,7 @@ class Game {
   }
 
   onBuy(p, item) {
-    if (typeof item !== 'string') return;
+    if (typeof item !== 'string' || !SHOP.includes(item)) return;
     if (!this.canBuy(p)) { this.notice(p, 'Teď nemůžeš nakupovat (jen na začátku kola u svého spawnu).'); return; }
     if (item === 'armor') {
       if (p.armor >= 100) { this.notice(p, 'Už máš plnou vestu.'); return; }
@@ -528,7 +556,7 @@ class Game {
 
     if (w.type === 'melee') {
       const heavy = !!m.alt;
-      p.nextFire = now + (heavy ? w.heavyRate : w.rate) * 1000;
+      p.nextFire = Math.max(now, p.nextFire) + (heavy ? w.heavyRate : w.rate) * 1000;
       const d = dirs[0];
       const range = heavy ? w.heavyRange : w.range;
       const wall = raycastWorld(o, d, range);
@@ -550,7 +578,7 @@ class Game {
     const a = p.ammo[key];
     if (!a || a.mag <= 0) return;
     a.mag--;
-    p.nextFire = now + w.rate * 1000;
+    p.nextFire = Math.max(now, p.nextFire) + w.rate * 1000;
 
     const ends = [];
     const dmgMap = new Map();
@@ -604,9 +632,19 @@ class Game {
     victim.respawnAt = this.now() + ROUND.warmupRespawn * 1000;
     victim.killedBy = killer && killer !== victim ? killer.id : null;
     if (victim.hasBomb) this.dropBomb(victim);
+    victim.streak = 0;
     if (killer && killer !== victim && killer.team !== victim.team) {
       killer.kills++;
       if (this.state !== 'warmup') this.addMoney(killer, WEAPONS[weapon] ? WEAPONS[weapon].reward : 300);
+      // série zabití → nálet (zabití náletem se do další série nepočítají)
+      if (weapon !== 'air' && !killer.air) {
+        killer.streak = (killer.streak || 0) + 1;
+        if (killer.streak >= AIRSTRIKE.streak) {
+          killer.streak = 0;
+          killer.air = 1;
+          this.send(killer, { t: 'airReady' });
+        }
+      }
     }
     this.broadcast({ t: 'kill', k: killer ? killer.id : null, v: victim.id, w: weapon, h: head ? 1 : 0 });
   }
@@ -622,7 +660,7 @@ class Game {
     let vel = null;
     if (Array.isArray(m.vel) && m.vel.length === 3 && m.vel.every(isNum)) vel = m.vel.map((v) => clamp(v, -12, 12));
     p.nades[kind]--;
-    p.nextFire = now + 600;
+    p.nextFire = Math.max(now, p.nextFire) + 600;
     const g = throwStart(this.eye(p), d, m.power === 'near' ? 'near' : 'far', vel);
     this.grenades.push({
       id: this.nextGrenadeId++, owner: p.id, team: p.team, kind, b: 0, ...g,
@@ -657,52 +695,143 @@ class Game {
       this.broadcast({ t: 'flash', x: r2(g.x), y: r2(g.y + 0.3), z: r2(g.z) });
       return;
     }
-    const c = [g.x, g.y + 0.3, g.z];
-    const owner = this.players.get(g.owner) || null;
     const W = WEAPONS.grenade;
+    this.explodeAt([g.x, g.y, g.z], g.owner, g.team, W.radius, W.damage, 'grenade');
+  }
+
+  // ------------------------------------------------ nálet
+  onAir(p, m) {
+    if (!p.alive || !p.team || !p.air || !this.canFight() || this.state === 'matchend') return;
+    if (!isNum(m.x) || !isNum(m.z)) return;
+    const lim = WORLD.half - 2;
+    let tx = clamp(m.x, -lim, lim), tz = clamp(m.z, -lim, lim);
+    // cíl nejdál maxRange od hráče
+    let dx = tx - p.x, dz = tz - p.z;
+    const d = Math.hypot(dx, dz);
+    if (d > AIRSTRIKE.maxRange) { tx = p.x + dx / d * AIRSTRIKE.maxRange; tz = p.z + dz / d * AIRSTRIKE.maxRange; }
+    // směr přeletu = směr pohledu hráče (řada bomb leží podél něj)
+    let fx = -Math.sin(p.yaw), fz = -Math.cos(p.yaw);
+    if (!isNum(fx) || !isNum(fz) || Math.hypot(fx, fz) < 0.5) { fx = 0; fz = -1; }
+    p.air = 0;
+    const now = this.now();
+    const strike = {
+      owner: p.id, team: p.team, x: tx, z: tz, fx, fz, n: 0,
+      t0: now + AIRSTRIKE.delay * 1000,
+    };
+    this.strikes.push(strike);
+    this.broadcast({
+      t: 'air', i: p.id, tm: p.team, x: r2(tx), z: r2(tz), fx: r3(fx), fz: r3(fz),
+      d: AIRSTRIKE.delay, n: AIRSTRIKE.bombs, sp: AIRSTRIKE.spacing, iv: AIRSTRIKE.interval,
+    });
+    for (const q of this.players.values()) {
+      if (!q.team) continue;
+      this.notice(q, q.team === p.team ? `✈️ ${p.name} přivolal nálet sobího spřežení!` : '⚠️ Nálet! Uteč z označeného místa!');
+    }
+  }
+
+  // místo dopadu bomby: nejvyšší povrch (střecha, zem) pod bodem
+  strikeImpact(x, z) {
+    const lim = WORLD.half - 0.5;
+    x = clamp(x, -lim, lim); z = clamp(z, -lim, lim);
+    const top = AIRSTRIKE.height;
+    const r = raycastWorld([x, top, z], [0, -1, 0], top + 1, true);
+    const y = r.hit ? Math.max(0, top - r.t) : 0;
+    return [x, y, z];
+  }
+
+  updateStrikes(now) {
+    if (!this.strikes.length) return;
+    const keep = [];
+    for (const s of this.strikes) {
+      while (s.n < AIRSTRIKE.bombs && now >= s.t0 + s.n * AIRSTRIKE.interval * 1000) {
+        const off = (s.n - (AIRSTRIKE.bombs - 1) / 2) * AIRSTRIKE.spacing;
+        const c = this.strikeImpact(s.x + s.fx * off, s.z + s.fz * off);
+        this.explodeAt(c, s.owner, s.team, AIRSTRIKE.radius, AIRSTRIKE.damage, 'air', false); // nálet nezraní svůj tým ani volajícího
+        s.n++;
+      }
+      if (s.n < AIRSTRIKE.bombs) keep.push(s);
+    }
+    this.strikes = keep;
+  }
+
+  // společný výbuch (granát, nálet): poškození s útlumem, jen při volném výhledu
+  explodeAt(c0, ownerId, team, radius, damage, weapon, hurtOwner = true) {
+    const c = [c0[0], c0[1] + 0.3, c0[2]];
+    const owner = this.players.get(ownerId) || null;
     for (const q of this.players.values()) {
       if (!q.alive || !q.team) continue;
-      if (q.team === g.team && q !== owner) continue; // bez zásahu spoluhráčů
-      // nejbližší bod těla (nohy, střed, hlava) s volným výhledem
+      if (q.team === team && (q !== owner || !hurtOwner)) continue; // bez zásahu spoluhráčů
       let best = Infinity;
       for (const hy of [0.3, q.crouch ? 0.6 : 0.9, q.crouch ? 1.05 : 1.6]) {
         const tc = [q.x, q.y + hy, q.z];
         const dist = Math.hypot(tc[0] - c[0], tc[1] - c[1], tc[2] - c[2]);
         if (dist < best && lineOfSight(c, tc)) best = dist;
       }
-      if (best >= W.radius) continue;
-      const dmg = W.damage * Math.pow(1 - best / W.radius, 1.3);
-      if (dmg >= 1) this.damage(q, owner && owner.team ? owner : null, dmg, 'grenade', false);
+      if (best >= radius) continue;
+      const dmg = damage * Math.pow(1 - best / radius, 1.3);
+      if (dmg >= 1) this.damage(q, owner && owner.team ? owner : null, dmg, weapon, false);
     }
-    this.broadcast({ t: 'boom', x: r2(c[0]), y: r2(c[1]), z: r2(c[2]), k: 'nade' });
+    this.broadcast({ t: 'boom', x: r2(c[0]), y: r2(c[1]), z: r2(c[2]), k: weapon === 'air' ? 'air' : 'nade' });
   }
 
   // ------------------------------------------------ mapy a hlasování
   voteTally() {
     const v = {};
     for (const id of MAP_IDS) v[id] = 0;
-    for (const p of this.players.values()) if (p.joined && p.vote && v[p.vote] !== undefined) v[p.vote]++;
+    for (const p of this.players.values()) if (p.joined && p.vote && Object.hasOwn(v, p.vote)) v[p.vote]++;
     return v;
   }
 
+  // Hlasování: hlas pro jinou mapu, opětovný klik na stejnou mapu hlas zruší.
+  // Jakmile má mapa většinu (víc než polovinu připojených), změní se:
+  // v rozcvičce za MAP_CHANGE_DELAY s, během zápasu po skončení aktuálního kola.
   onVote(p, id) {
-    if (!MAPS[id]) return;
+    if (id === null || id === '' || (id && p.vote === id)) {
+      if (!p.vote) return;
+      p.vote = null;
+      this.broadcast({ t: 'chat', sys: true, m: `${p.name} zrušil svůj hlas o mapě.` });
+      this.checkVotes();
+      return;
+    }
+    if (typeof id !== 'string' || !Object.hasOwn(MAPS, id)) return;
     p.vote = id;
     const v = this.voteTally();
-    const joined = [...this.players.values()].filter((q) => q.joined).length;
-    this.broadcast({ t: 'chat', sys: true, m: `${p.name} hlasuje pro mapu ${MAPS[id].name} (${v[id]}/${joined}).` });
-    if (this.state === 'warmup' && id !== this.mapId && v[id] * 2 > joined) {
-      this.changeMap(id);
-    } else if (this.state !== 'warmup' && id !== this.mapId) {
-      this.notice(p, 'Hlas se započítá na konci zápasu.');
+    const joined = this.joinedCount();
+    this.broadcast({ t: 'chat', sys: true, m: `${p.name} hlasuje pro mapu ${MAPS[id].name} (${v[id]}/${joined}, potřeba ${Math.floor(joined / 2) + 1}).` });
+    this.checkVotes();
+  }
+
+  joinedCount() {
+    let n = 0;
+    for (const q of this.players.values()) if (q.joined) n++;
+    return n;
+  }
+
+  checkVotes() {
+    const v = this.voteTally();
+    const joined = this.joinedCount();
+    let winner = null;
+    for (const id of MAP_IDS) if (id !== this.mapId && joined > 0 && v[id] * 2 > joined) winner = id;
+    if (winner) {
+      if (this.mapChange && this.mapChange.id === winner) return;
+      const warm = this.state === 'warmup';
+      this.mapChange = { id: winner, at: warm ? this.now() + MAP_CHANGE_DELAY * 1000 : 0 };
+      this.announce(warm
+        ? `🗺 Většina hlasovala pro mapu ${MAPS[winner].name} – změní se za ${MAP_CHANGE_DELAY} s.`
+        : `🗺 Většina hlasovala pro mapu ${MAPS[winner].name} – změní se po tomto kole.`);
+    } else if (this.mapChange) {
+      this.mapChange = null;
+      this.announce('🗺 Změna mapy zrušena – mapa už nemá většinu hlasů.');
     }
   }
 
   changeMap(id) {
-    if (!MAPS[id]) return;
+    if (!Object.hasOwn(MAPS, id)) return;
+    this.mapChange = null;
     this.mapId = id;
     loadMap(id);
-    for (const p of this.players.values()) { p.vote = null; p.alive = false; p.hasBomb = false; p.freshLoadout = true; p.history = []; }
+    this.strikes = [];
+    for (const p of this.players.values()) { p.vote = null; p.alive = false; p.hasBomb = false; p.freshLoadout = true; p.history = []; p.streak = 0; p.air = 0; }
     this.broadcast({ t: 'map', id });
     this.goWarmup(`Nová mapa: ${MAPS[id].name}`);
   }
@@ -812,6 +941,7 @@ class Game {
     }
 
     this.updateGrenades(dt, now);
+    this.updateStrikes(now);
     if (this.state !== 'warmup') this.updateBomb(dt, now);
 
     const e = this.teamPlayers('E').length;
@@ -822,7 +952,11 @@ class Game {
         for (const p of this.players.values()) {
           if (p.team && !p.alive && now >= p.respawnAt) { p.freshLoadout = true; this.spawnPlayer(p); }
         }
-        if (e > 0 && k > 0) {
+        if (this.mapChange && this.mapChange.at && now >= this.mapChange.at) {
+          this.changeMap(this.mapChange.id);
+          break;
+        }
+        if (e > 0 && k > 0 && !this.mapChange) {
           if (!this.pendingStart) {
             this.pendingStart = now + ROUND.warmupStartDelay * 1000;
             this.announce(`Oba týmy jsou obsazené – zápas začíná za ${ROUND.warmupStartDelay} s!`);
@@ -857,12 +991,13 @@ class Game {
             this.state = 'matchend';
             this.stateEnd = now + ROUND.matchEndTime * 1000;
             this.broadcast({ t: 'matchEnd', w, score: this.score });
-          } else this.startRound();
+          } else if (this.mapChange) this.changeMap(this.mapChange.id);
+          else this.startRound();
         }
         break;
       case 'matchend':
         if (now >= this.stateEnd) {
-          const next = this.nextMapFromVotes();
+          const next = this.mapChange ? this.mapChange.id : this.nextMapFromVotes();
           if (next && next !== this.mapId) this.changeMap(next);
           else this.startMatch();
         }
@@ -918,6 +1053,7 @@ class Game {
       sm: this.smokes.map((s) => ({ i: s.id, x: r2(s.x), y: r2(s.y), z: r2(s.z), tl: r2((s.until - now) / 1000) })),
       map: this.mapId,
       vt: this.voteTally(),
+      mc: this.mapChange ? { id: this.mapChange.id, tl: this.mapChange.at ? r2(Math.max(0, (this.mapChange.at - now) / 1000)) : -1 } : null,
     });
     for (const p of this.players.values()) {
       if (p.ws.readyState !== 1) continue;
@@ -928,6 +1064,7 @@ class Game {
         ack: p.ackShot, tp: p.tp, buy: this.canBuy(p) ? 1 : 0,
         plant: r2(p.plantProgress), defuse: r2(p.defuseProgress),
         site: p.alive && p.hasBomb ? this.siteAt(p) : null, kb: p.killedBy,
+        air: p.air ? 1 : 0, ks: p.streak || 0, syw: r3(p.spawnYaw || 0),
       };
       p.ws.send('{"t":"snap","s":' + shared + ',"me":' + JSON.stringify(me) + '}');
     }
@@ -940,7 +1077,8 @@ const server = http.createServer(serveStatic);
 const wss = new WebSocketServer({ server, maxPayload: 16 * 1024 });
 
 wss.on('connection', (ws) => {
-  if (game.players.size >= MAX_PLAYERS) {
+  // limit platí pro připojené hráče (viz join); tady jen tvrdý strop otevřených spojení
+  if (game.players.size >= MAX_PLAYERS * 3) {
     ws.send(JSON.stringify({ t: 'full' }));
     ws.close();
     return;

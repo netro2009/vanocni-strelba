@@ -1583,7 +1583,7 @@ function buildArms(parent, o) {
 }
 
 // --- skřítek
-const ELF_HAIR = { classic: '#6b3a1a', ginger: '#5a2e10', frost: '#eef6ff', reindeer: '#4a2a12', santa: '#f2f2f2' };
+const ELF_HAIR = { classic: '#6b3a1a', ginger: '#5a2e10', frost: '#eef6ff', reindeer: '#4a2a12', santa: '#f2f2f2', nutcracker: '#f4f1ea' };
 
 function buildElf(skin, lite) {
   const L = lite ? 'L' : 'S';
@@ -1593,16 +1593,17 @@ function buildElf(skin, lite) {
   const hips = new THREE.Group(); hips.name = 'hips'; hips.position.y = ELF.hip; body.add(hips);
   const icing = !!skin.icing;
   const santa = skin.hat === 'santa';
+  const nc = !!skin.nutcracker;
   const main = santa ? velvetS(skin.main) : clothS(skin.main, lite);
   const sec = clothS(skin.sec, lite);
-  const trim = icing ? PM(0xfbf7f0, 0.4) : trimFurS(skin.trim);
+  const trim = nc ? NC_GOLD : icing ? PM(0xfbf7f0, 0.4) : trimFurS(skin.trim);
   const sk = skinS(skin.skin);
   const boot = leatherS(skin.boots);
   const gold = { color: 0xe3b24a, r: 0.3, mt: 0.85, env: 1 };
   const dark = leatherS('#1a1410');
   const hairC = ELF_HAIR[skin.id] || '#6b3a1a';
   const hair = { color: hairC, r: 0.7, nrm: 'fur', ns: 0.8, rep: [6, 6], sheen: 0.6, sheenC: hexLerp(hairC, '#ffffff', 0.5) };
-  const legS = santa ? main : (icing ? sk : { color: 0xffffff, r: 0.85, tex: `stripe:${skin.sec}:${skin.trim}`, nrm: 'knit', ns: 0.6, rep: [10, 10] });
+  const legS = nc ? velvetS(skin.pants) : santa ? main : (icing ? sk : { color: 0xffffff, r: 0.85, tex: `stripe:${skin.sec}:${skin.trim}`, nrm: 'knit', ns: 0.6, rep: [10, 10] });
 
   // nohy (kyčel → koleno → kotník)
   const thigh = G(`elfThigh${q}`, () => limbLathe([[0.001, -0.45], [0.056, -0.45], [0.062, -0.4], [0.07, -0.3], [0.081, -0.15], [0.088, -0.05], [0.083, 0.02], [0.05, 0.06], [0.001, 0.065]], q));
@@ -1623,11 +1624,12 @@ function buildElf(skin, lite) {
     const knee = new THREE.Group(); knee.name = 'knee'; knee.position.y = -ELF.L1; leg.add(knee);
     addMesh(knee, shin, legS, lite);
     addMesh(knee, shaft, boot, lite);
-    addMesh(knee, G(`bootCuff${L}`, () => { const g = new THREE.TorusGeometry(0.076, 0.022, lite ? 5 : 8, q); g.rotateX(Math.PI / 2); return g; }), trim, lite, [0, -0.18, 0]);
+    if (nc) addMesh(knee, G(`bootCuffNc${L}`, () => { const g = new THREE.TorusGeometry(0.074, 0.008, 4, q); g.rotateX(Math.PI / 2); return g; }), trim, lite, [0, -0.18, 0]);
+    else addMesh(knee, G(`bootCuff${L}`, () => { const g = new THREE.TorusGeometry(0.076, 0.022, lite ? 5 : 8, q); g.rotateX(Math.PI / 2); return g; }), trim, lite, [0, -0.18, 0]);
     const ank = new THREE.Group(); ank.name = 'ankle'; ank.position.y = -ELF.L2; knee.add(ank);
     addMesh(ank, footG, boot, lite);
     addMesh(ank, sole, dark, lite);
-    addMesh(ank, G(`toeBell${L}`, () => bellGeo(0.75)), gold, lite, [0, 0.03, -0.212], [0.3, 0, 0]);
+    if (!nc) addMesh(ank, G(`toeBell${L}`, () => bellGeo(0.75)), gold, lite, [0, 0.03, -0.212], [0.3, 0, 0]);
   }
 
   // trup
@@ -1637,12 +1639,19 @@ function buildElf(skin, lite) {
   addMesh(chest, G(`elfHem${L}`, () => { const g = new THREE.TorusGeometry(0.235, 0.028, lite ? 5 : 6, lite ? 14 : 22); g.rotateX(Math.PI / 2); g.scale(1, 1, ELF_Z); return g; }), trim, lite, [0, -0.165, 0]);
   // cípy tuniky
   const flap = G(`elfFlap${L}`, () => { const g = new THREE.ConeGeometry(0.055, 0.12, lite ? 4 : 6); g.rotateX(Math.PI); g.scale(1, 1, 0.3); return g; });
-  for (let i = 0; i < 9; i++) {
+  for (let i = 0; i < (nc ? 0 : 9); i++) {
     const a = (i / 9) * TAU + 0.17;
     addMesh(chest, flap, sec, lite, [Math.sin(a) * 0.236, -0.225, Math.cos(a) * 0.236 * ELF_Z], [0, a, 0]);
   }
   // opasek + spona
-  addMesh(chest, G(`elfBelt${q}`, () => new THREE.CylinderGeometry(0.165, 0.162, 0.06, q + 4, 1, true)), dark, lite, [0, 0.14, 0], null, [1, 1, ELF_Z * 1.05]);
+  addMesh(chest, G(`elfBelt${q}`, () => new THREE.CylinderGeometry(0.165, 0.162, 0.06, q + 4, 1, true)), nc ? PM(0xf2efe6, 0.7) : dark, lite, [0, 0.14, 0], null, [1, 1, ELF_Z * 1.05]);
+  if (nc) {
+    // husarské šňůrování a epolety
+    for (const y of [0.24, 0.29, 0.34, 0.39]) {
+      const r = profileR(ELF_TORSO, y) * ELF_Z;
+      addMesh(chest, G(`ncFrog${L}`, () => { const g = new THREE.CylinderGeometry(0.005, 0.005, 0.15, 4); g.rotateZ(Math.PI / 2); return g; }), NC_GOLD, lite, [0, y, -r - 0.004]);
+    }
+  }
   addMesh(chest, G('buckle', () => extG([[-0.035, -0.032], [0.035, -0.032], [0.035, 0.032], [-0.035, 0.032]], 0.012, 0.004)), gold, lite, [0, 0.14, -0.117], [0, Math.PI / 2, 0]);
   addMesh(chest, G('buckleIn', () => boxG(0.044, 0.036, 0.01)), dark, lite, [0, 0.14, -0.122]);
   for (const y of [0.22, 0.31, 0.4]) {
@@ -1663,7 +1672,7 @@ function buildElf(skin, lite) {
   }
   // límec
   const collarPt = G(`collarPt${L}`, () => { const g = new THREE.ConeGeometry(0.045, 0.11, lite ? 4 : 6); g.rotateX(Math.PI); g.scale(1, 1, 0.28); return g; });
-  for (let i = 0; i < 8; i++) {
+  for (let i = 0; i < (nc ? 0 : 8); i++) {
     const a = (i / 8) * TAU;
     const m = addMesh(chest, collarPt, sec, lite, [Math.sin(a) * 0.12, 0.5, Math.cos(a) * 0.12 * 0.8]);
     m.rotation.set(Math.cos(a) * -0.7, a, Math.sin(a) * 0.7);
@@ -1676,7 +1685,13 @@ function buildElf(skin, lite) {
 
   // ruce
   const shoulders = new THREE.Group(); shoulders.name = 'shoulders'; shoulders.position.y = ELF.sh - ELF.hip; spine.add(shoulders);
-  const gloveC = santa ? '#ffffff' : (icing ? skin.skin : skin.sec);
+  const gloveC = santa || nc ? '#f6f4ee' : (icing ? skin.skin : skin.sec);
+  if (nc) {
+    for (const s of [-1, 1]) {
+      addMesh(shoulders, G(`ncEpau${L}`, () => new THREE.CylinderGeometry(0.06, 0.066, 0.018, q)), NC_GOLD, lite, [s * ELF.shX, 0.06, 0], [0, 0, -s * 0.25]);
+      addMesh(shoulders, G(`ncFringe${L}`, () => new THREE.CylinderGeometry(0.068, 0.072, 0.045, q, 1, true)), NC_GOLD, lite, [s * ELF.shX, 0.035, 0], [0, 0, -s * 0.25]);
+    }
+  }
   buildArms(shoulders, {
     shX: ELF.shX, lite, krampus: false,
     sleeve: main, cuffSleeve: trim,
@@ -1707,7 +1722,7 @@ function buildElfHead(head, skin, lite, o) {
     addMesh(head, G('eyeHi', () => new THREE.SphereGeometry(0.0032, 6, 4)), { color: 0xffffff, glow: 1.6 }, lite, [ex - 0.005, ey + 0.006, ez - 0.0225]);
     addMesh(head, G(`lid${L}`, () => new THREE.SphereGeometry(0.03, lite ? 8 : 12, lite ? 3 : 4, 0, TAU, 0, Math.PI * 0.36)), sk, lite, [ex, ey + 0.003, ez + 0.004], [0.15, 0, 0], [1.12, 0.95, 0.8]);
     addMesh(head, G(`brow${L}`, () => capsuleAlongY(0.0075, 0.055, 6)), o.icing ? PM(0xfbf7f0, 0.4) : o.hair, lite, [s * 0.09, 0.064, -0.16], [0.25, 0, s * (Math.PI / 2 + 0.22)]);
-    if (!skin.nose) addMesh(head, G(`cheek${L}`, () => { const g = new THREE.SphereGeometry(0.032, 8, 6); g.scale(1, 0.7, 0.35); return g; }), PM(0xe07870, 0.75), lite, [s * 0.1, -0.035, -0.152]);
+    if (!skin.nose) addMesh(head, G(`cheek${L}`, () => { const g = new THREE.SphereGeometry(0.032, 8, 6); g.scale(1, 0.7, 0.35); return g; }), skin.nutcracker ? PM(0xc8102e, 0.6) : PM(0xe07870, 0.75), lite, [s * 0.1, -0.035, -0.152]);
     // špičaté uši
     addMesh(head, G(`elfEar${L}`, () => {
       const g = new THREE.ConeGeometry(0.042, 0.19, lite ? 5 : 8, 2);
@@ -1726,7 +1741,7 @@ function buildElfHead(head, skin, lite, o) {
     }), sk, lite);
   }
   // ústa
-  if (!skin.beard) {
+  if (!skin.beard && !skin.nutcracker) {
     addMesh(head, G(`smile${L}`, () => { const g = new THREE.TorusGeometry(0.036, 0.0075, 6, 14, Math.PI); g.rotateZ(Math.PI); return g; }), o.icing ? PM(0xfbf7f0, 0.4) : PM(0x8a2a2a, 0.45), lite, [0, -0.085, -0.17], [-0.2, 0, 0], [1, 0.8, 1]);
   }
   // vlasy (zátylek + kotlety)
@@ -1742,6 +1757,16 @@ function buildElfHead(head, skin, lite, o) {
     addMesh(head, G(`hatBrim${L}`, () => { const g = new THREE.TorusGeometry(0.18, 0.045, lite ? 6 : 8, lite ? 14 : 22); g.rotateX(Math.PI / 2); return g; }), o.trim, lite, [0, 0.1, 0.012]);
     const tip = o.santa ? [0, 0.1 + 0.24 + 0.24 - 0.2, 0.015 + 0.3] : [0, 0.1 + 0.28 + 0.28 - 0.08, 0.015 + 0.27];
     addMesh(head, G(`pompom${L}`, () => new THREE.IcosahedronGeometry(0.06, lite ? 1 : 2)), trimFurS('#ffffff'), lite, tip);
+  }
+  if (skin.hat === 'shako') {
+    const blk = { color: '#111116', r: 0.4, sheen: 0.4, sheenC: '#55555e', sheenR: 0.4 };
+    addMesh(head, G(`shako${q}`, () => new THREE.CylinderGeometry(0.205, 0.19, 0.34, q + 4)), blk, lite, [0, 0.27, 0.0], [0.08, 0, 0]);
+    addMesh(head, G(`shakoBand${L}`, () => { const g = new THREE.TorusGeometry(0.192, 0.012, 4, q + 4); g.rotateX(Math.PI / 2); return g; }), NC_GOLD, lite, [0, 0.115, 0.0]);
+    addMesh(head, G(`shakoVisor${L}`, () => { const g = new THREE.CylinderGeometry(0.19, 0.19, 0.01, q, 1, false, Math.PI / 2, Math.PI); g.scale(1, 1, 0.55); return g; }), blk, lite, [0, 0.11, -0.08], [-0.25, 0, 0]);
+    addMesh(head, G(`shakoPlate${L}`, () => extG([[0, 0.08], [0.065, 0.05], [0.055, -0.05], [0, -0.08], [-0.055, -0.05], [-0.065, 0.05]], 0.01, 0.003)), NC_GOLD, lite, [0, 0.27, -0.208], [-0.08, Math.PI / 2, 0]);
+    addMesh(head, G(`shakoPlume${L}`, () => { const g = new THREE.SphereGeometry(1, 10, 8); g.scale(0.04, 0.11, 0.04); return g; }), { color: '#f4f1ea', r: 0.9, sheen: 0.8, sheenC: '#ffffff', sheenR: 0.6 }, lite, [0, 0.52, -0.12], [0.15, 0, 0]);
+    const must = G(`mustache${L}`, () => { const g = new THREE.SphereGeometry(0.04, 12, 8); g.scale(1.3, 0.5, 0.6); return g; });
+    for (const s of [-1, 1]) addMesh(head, must, trimFurS('#ffffff'), lite, [s * 0.045, -0.06, -0.19], [0, 0, s * 0.4]);
   }
   if (skin.hat === 'antlers') {
     addMesh(head, G(`hood${L}`, () => new THREE.SphereGeometry(0.205, q, Math.round(q * 0.6), 0, TAU, 0, Math.PI * 0.5)), o.main, lite, [0, 0.025, 0.012], [-0.3, 0, 0], [0.97, 1.05, 1.05]);
@@ -1821,8 +1846,33 @@ function buildKrampus(skin, lite) {
   addMesh(chest, G(`krBelt${q}`, () => new THREE.CylinderGeometry(0.218, 0.226, 0.06, q + 4, 1, true)), leatherS(skin.sec), lite, [0, 0.0, 0], null, [1, 1, KR_Z * 1.05]);
   addMesh(chest, G(`krBuckle${L}`, () => new THREE.TorusGeometry(0.028, 0.008, 6, 14)), ironS, lite, [0, 0.0, -0.168]);
   addMesh(chest, G(`krChain${L}`, () => chainGeo(lite)), ironS, lite);
-  addMesh(chest, G(`krBell${L}`, () => bellGeo(2.1)), goldS, lite, [0.03, 0.13, -0.2]);
-  addMesh(chest, G(`krBellRing${L}`, () => new THREE.TorusGeometry(0.012, 0.004, 4, 10)), ironS, lite, [0.03, 0.205, -0.19]);
+  if (skin.bone) {
+    const boneS = { color: '#e4dcc6', r: 0.45, nrm: 'wrinkle', ns: 0.4, rep: [4, 4] };
+    addMesh(chest, G(`boneRibs${L}`, () => {
+      const list = [taperTube([[0, 0.47, -0.19], [0, 0.34, -0.215], [0, 0.2, -0.19]], 0.02, 0.014, 8, 6)];
+      for (let k = 0; k < 5; k++) {
+        const y = 0.44 - k * 0.055;
+        for (const s of [-1, 1]) {
+          const pts = [];
+          for (let j = 0; j <= 4; j++) { const t = j / 4; const a = t * 1.25; pts.push([s * Math.sin(a) * (0.19 + k * 0.01), y - 0.035 * t * t, -Math.cos(a) * 0.21]); }
+          list.push(taperTube(pts, 0.011, 0.008, 8, 5));
+        }
+      }
+      return mergeGeos(list);
+    }), boneS, lite);
+    addMesh(chest, G(`boneLantern${L}`, () => {
+      const f = [];
+      const cap = new THREE.CylinderGeometry(0.025, 0.05, 0.03, 8); cap.translate(0, 0.08, 0); f.push(cap);
+      const base = new THREE.CylinderGeometry(0.046, 0.044, 0.02, 8); base.translate(0, -0.075, 0); f.push(base);
+      for (let i = 0; i < 4; i++) { const b = new THREE.CylinderGeometry(0.004, 0.004, 0.15, 4); const a = (i / 4) * TAU + 0.4; b.translate(Math.cos(a) * 0.04, 0, Math.sin(a) * 0.04); f.push(b); }
+      return mergeGeos(f);
+    }), ironS, lite, [-0.16, -0.12, -0.2]);
+    addMesh(chest, G(`boneLanternGlass${L}`, () => new THREE.CylinderGeometry(0.037, 0.037, 0.13, 10)), { color: '#4fbfee', r: 0.12, env: 1.0, emissive: '#1a9cff', ei: 0.9 }, lite, [-0.16, -0.12, -0.2]);
+    addMesh(chest, G(`boneFlame${L}`, () => { const g = new THREE.SphereGeometry(0.02, 8, 6); g.scale(1, 1.7, 1); return g; }), { color: '#9cf0ff', glow: 2.6 }, lite, [-0.16, -0.125, -0.2]);
+  } else {
+    addMesh(chest, G(`krBell${L}`, () => bellGeo(2.1)), goldS, lite, [0.03, 0.13, -0.2]);
+    addMesh(chest, G(`krBellRing${L}`, () => new THREE.TorusGeometry(0.012, 0.004, 4, 10)), ironS, lite, [0.03, 0.205, -0.19]);
+  }
   // březová metla
   addMesh(chest, G(`birch${L}`, () => {
     const list = [];
@@ -1861,9 +1911,26 @@ function buildKrampus(skin, lite) {
       [0, 0, 0], [s * 0.05, 0.13, 0.03], [s * 0.17, 0.25, 0.1], [s * 0.3, 0.29, 0.07], [s * 0.36, 0.41, -0.01], [s * 0.33, 0.52, -0.06],
     ], 0.052, 0.003, lite ? 12 : 22, lite ? 6 : 7, 0.07)), hornS, lite, [s * 0.09, 0.15, 0.0]);
   }
+  if (skin.bone) {
+    // ledové krystaly na rozích
+    for (const s of [-1, 1]) {
+      addMesh(head, G(`boneIce${s}${L}`, () => {
+        const r = rng(80 + s), list = [];
+        const hp = [[s * 0.17, 0.25, 0.1], [s * 0.3, 0.29, 0.07], [s * 0.36, 0.41, -0.01], [s * 0.33, 0.52, -0.06]];
+        for (let i = 0; i < 6; i++) {
+          const p = hp[Math.floor(r() * 4)];
+          const c = new THREE.ConeGeometry(0.01, 0.05 + r() * 0.04, 5); c.translate(0, 0.025, 0);
+          c.rotateX((r() - 0.5) * 1.6); c.rotateZ((r() - 0.5) * 1.6 + s * 0.4);
+          c.translate(p[0], p[1], p[2]);
+          list.push(c);
+        }
+        return mergeGeos(list);
+      }), { color: '#4fbfee', r: 0.12, env: 1.0, emissive: '#1a9cff', ei: 0.9 }, lite, [s * 0.09, 0.15, 0.0]);
+    }
+  }
   // jazyk
-  addMesh(head, G(`tongue${L}`, () => taperTube([[0, -0.1, -0.25], [0.005, -0.15, -0.3], [0.015, -0.26, -0.31], [0.02, -0.37, -0.28], [0.025, -0.44, -0.25]], 0.03, 0.016, lite ? 8 : 12, lite ? 5 : 7)), PM(0xc81c36, 0.3), lite, null, null, [1, 1, 0.75]);
-  addMesh(head, G(`tongueTip${L}`, () => new THREE.SphereGeometry(0.017, 8, 6)), PM(0xc81c36, 0.3), lite, [0.025, -0.44, -0.25], null, [1, 1, 0.75]);
+  if (!skin.bone) addMesh(head, G(`tongue${L}`, () => taperTube([[0, -0.1, -0.25], [0.005, -0.15, -0.3], [0.015, -0.26, -0.31], [0.02, -0.37, -0.28], [0.025, -0.44, -0.25]], 0.03, 0.016, lite ? 8 : 12, lite ? 5 : 7)), PM(0xc81c36, 0.3), lite, null, null, [1, 1, 0.75]);
+  if (!skin.bone) addMesh(head, G(`tongueTip${L}`, () => new THREE.SphereGeometry(0.017, 8, 6)), PM(0xc81c36, 0.3), lite, [0.025, -0.44, -0.25], null, [1, 1, 0.75]);
   // bradka + hříva
   addMesh(head, G(`krMane${L}`, () => {
     const rnd = rng(55);
@@ -2142,9 +2209,9 @@ function makeViewHandsLegacy(team, skinId = 'classic', opts = {}) {
   group.name = 'viewHands';
   const santa = skin.hat === 'santa';
   const sleeve = k ? furBaseS(skin.main, [6, 4]) : (santa ? velvetS(skin.main) : clothS(skin.main, lite, [6, 6]));
-  const gloveC = santa ? '#ffffff' : (skin.icing ? skin.skin : skin.sec);
+  const gloveC = santa || skin.nutcracker ? '#f6f4ee' : (skin.icing ? skin.skin : skin.sec);
   const glove = k ? { color: skin.skin, r: 0.6, nrm: 'wrinkle', ns: 0.8, rep: [3, 3] } : (skin.icing ? skinS(skin.skin) : leatherS(gloveC));
-  const cuff = k ? null : (skin.icing ? PM(0xfbf7f0, 0.4) : trimFurS(skin.trim));
+  const cuff = k ? null : (skin.nutcracker ? NC_GOLD : skin.icing ? PM(0xfbf7f0, 0.4) : trimFurS(skin.trim));
   const tuft = k ? tuftS(skin.fur, skin.id === 'ember' ? { emissive: 0xff3a00, ei: 0.4 } : {}) : null;
   const o = { krampus: k, glove, cuff, lite };
   const q = lite ? 10 : 18;
@@ -2838,30 +2905,33 @@ function hemTube(skirt, radius, out, rs = 6) {
   return t;
 }
 
-const ELF_HAIR_C = { classic: '#6b3a1a', ginger: '#5a2e10', frost: '#eef6ff', reindeer: '#4a2a12', santa: '#f2f2f2' };
-const IRIS = { classic: '#2f7a3a', ginger: '#5a3214', frost: '#3a8ad8', reindeer: '#5a3214', santa: '#3a6a9a' };
+const ELF_HAIR_C = { classic: '#6b3a1a', ginger: '#5a2e10', frost: '#eef6ff', reindeer: '#4a2a12', santa: '#f2f2f2', nutcracker: '#f4f1ea' };
+const IRIS = { classic: '#2f7a3a', ginger: '#5a3214', frost: '#3a8ad8', reindeer: '#5a3214', santa: '#3a6a9a', nutcracker: '#24306e' };
+const NC_GOLD = { color: 0xe3b24a, r: 0.28, mt: 0.9, env: 1.1 };
 
 function dressElf(kit, skin) {
   const D = kit.D, L = D.L, lite = kit.lite;
   const santa = skin.hat === 'santa', icing = !!skin.icing, hood = skin.hat === 'antlers';
+  const nc = !!skin.nutcracker; // Louskáček: gardová uniforma, šako, lakované dřevo
   const hairC = ELF_HAIR_C[skin.id] || '#6b3a1a';
   const icingC = '#fbf7f0';
   const beltY = (L.pelvis.y + L.spine1.y) / 2 + 0.035;
-  const bootTop = L.kneeL.y - 0.13;
+  const bootTop = nc ? L.kneeL.y - 0.04 : L.kneeL.y - 0.13;
   const cuffT = 0.84;
   const M = {
-    skin: { skinTex: skin.skin },
+    skin: nc ? { skinTex: skin.skin, lacquer: true } : { skinTex: skin.skin },
     cloth: { ...clothS('#ffffff', lite, [10, 10]), vc: true, sheen: 0.45, sheenC: '#ffffff', sheenR: 0.6, side: true },
     leather: { ...leatherS('#ffffff'), vc: true },
-    tights: santa ? { ...velvetS(skin.main), side: false } : icing ? { skinTex: skin.skin } : { color: 0xffffff, r: 0.85, tex: `stripe:${skin.sec}:${skin.trim}`, nrm: 'knit', ns: 0.6, rep: [12, 12] },
-    trim: icing ? { color: icingC, r: 0.4 } : trimFurS(skin.trim),
+    tights: nc ? { ...velvetS(skin.pants), side: false } : santa ? { ...velvetS(skin.main), side: false } : icing ? { skinTex: skin.skin } : { color: 0xffffff, r: 0.85, tex: `stripe:${skin.sec}:${skin.trim}`, nrm: 'knit', ns: 0.6, rep: [12, 12] },
+    trim: nc ? NC_GOLD : icing ? { color: icingC, r: 0.4 } : trimFurS(skin.trim),
     hair: { color: hairC, r: 0.75, nrm: 'fur', ns: 0.7, rep: [14, 14], sheen: 0.5, sheenC: hexLerp(hairC, '#ffffff', 0.5) },
     beard: { ...trimFurS('#ffffff'), rep: [14, 14] },
     gold: { color: 0xe3b24a, r: 0.3, mt: 0.85, env: 1 },
     hard: { color: 0xffffff, r: 0.55, vc: true, nrm: 'leather', ns: 0.4, rep: [8, 8] },
   };
   const mainC = skin.main, secC = skin.sec;
-  const gloveC = santa ? '#ffffff' : skin.sec;
+  const gloveC = santa || nc ? '#f6f4ee' : skin.sec;
+  const beltC = nc ? '#f2efe6' : santa ? '#111111' : '#2a1d14';
   const scalp = (c) => (c.y > L.eyeY + 0.042) || (c.z < L.headC.z - 0.025 && c.y > L.eyeY - 0.075);
   const beardZone = (c) => c.y < L.eyeY - 0.062 && c.z > L.headC.z + 0.005;
   const cost = (zone, c) => {
@@ -2915,7 +2985,7 @@ function dressElf(kit, skin) {
       case 'beardS': kit.add('beard', M.beard, geo); break;
       case 'hairS': kit.add('hair', M.hair, geo); break;
       case 'tunic': kit.add('cloth', M.cloth, colorGeo(geo, mainC)); break;
-      case 'belt': kit.add('leather', M.leather, colorGeo(geo, santa ? '#111111' : '#2a1d14')); break;
+      case 'belt': kit.add('leather', M.leather, colorGeo(geo, beltC)); break;
       case 'tights': kit.add(icing ? 'skin' : 'tights', M.tights, geo); break;
       case 'glove': if (icing) kit.add('skin', M.skin, geo); else kit.add('leather', M.leather, colorGeo(geo, gloveC)); break;
       case 'boot': kit.add('leather', M.leather, colorGeo(geo, skin.boots)); break;
@@ -2923,20 +2993,21 @@ function dressElf(kit, skin) {
   }
   // šos tuniky s cípy
   const sk = skirtGeo(D, { top: beltY - 0.03, hem: L.hipL.y - 0.2, seg: lite ? 16 : 24, rows: lite ? 3 : 5, pad: 0.02, flare: 0.05, cz: L.pelvis.z + 0.01, curve: 0.9,
-    hemFn: (j) => (j % 2 === 0 ? -0.055 : 0) });
+    hemFn: (j) => (nc ? 0 : j % 2 === 0 ? -0.055 : 0) });
   kit.add('cloth', M.cloth, colorGeo(sk.geo, mainC));
-  kit.add('trim', M.trim, hemTube(sk, icing ? 0.007 : 0.014, 0.006, lite ? 4 : 6));
+  kit.add('trim', M.trim, hemTube(sk, icing || nc ? 0.007 : 0.014, 0.006, lite ? 4 : 6));
   // manžety rukávů, lemy bot
   for (const s of [-1, 1]) {
     const sh = s > 0 ? L.shL : L.shR, el = s > 0 ? L.elL : L.elR, wr = s > 0 ? L.wrL : L.wrR;
     const cuffC = new THREE.Vector3().lerpVectors(el, wr, cuffT);
     const r = limbRadius(D, cuffC, new THREE.Vector3(1, 0, 0), ['forearm', 'hand']);
-    kit.rigid('trim', M.trim, ringAround(r.c, new THREE.Vector3(1, 0, 0), (r.avg + r.max) / 2 + 0.012, icing ? 0.007 : 0.015, lite ? 12 : 18), s > 0 ? 'lowerarm_l' : 'lowerarm_r');
+    kit.rigid('trim', M.trim, ringAround(r.c, new THREE.Vector3(1, 0, 0), (r.avg + r.max) / 2 + (nc ? 0.008 : 0.012), icing || nc ? 0.007 : 0.015, lite ? 12 : 18), s > 0 ? 'lowerarm_l' : 'lowerarm_r');
     void sh;
     const knee = s > 0 ? L.kneeL : L.kneeR, ank = s > 0 ? L.ankL : L.ankR;
     const bc = new THREE.Vector3().lerpVectors(knee, ank, (knee.y - bootTop) / (knee.y - ank.y));
     const br = limbRadius(D, bc, new THREE.Vector3(0, 1, 0), ['calf'], 0.015);
-    kit.rigid('trim', M.trim, ringAround(br.c, new THREE.Vector3(0, 1, 0), (br.avg + br.max) / 2 + 0.016, icing ? 0.007 : 0.018, lite ? 12 : 18), s > 0 ? 'calf_l' : 'calf_r');
+    kit.rigid('trim', M.trim, ringAround(br.c, new THREE.Vector3(0, 1, 0), (br.avg + br.max) / 2 + (nc ? 0.012 : 0.016), icing || nc ? 0.007 : 0.018, lite ? 12 : 18), s > 0 ? 'calf_l' : 'calf_r');
+    if (nc) continue; // louskáček má rovné holínky bez rolniček
     // zatočená špička boty + rolnička
     const ball = s > 0 ? L.ballL : L.ballR;
     const toe = taperTube([[0, 0.012, -0.01], [0, 0.03, 0.05], [0, 0.07, 0.075], [0, 0.09, 0.055]], 0.03, 0.008, lite ? 6 : 10, lite ? 5 : 7);
@@ -2946,7 +3017,7 @@ function dressElf(kit, skin) {
   // opasek: přezka, knoflíky, límec
   const bz = torsoFront(D, beltY) + 0.024;
   kit.rigid('gold', M.gold, extG([[-0.03, -0.028], [0.03, -0.028], [0.03, 0.028], [-0.03, 0.028]], 0.01, 0.003), 'pelvis', [0, beltY, bz + 0.004], [0, Math.PI / 2, 0]);
-  kit.rigid('leather', M.leather, colorGeo(boxG(0.036, 0.03, 0.006), santa ? '#111111' : '#2a1d14'), 'pelvis', [0, beltY, bz + 0.009]);
+  kit.rigid('leather', M.leather, colorGeo(boxG(0.036, 0.03, 0.006), beltC), 'pelvis', [0, beltY, bz + 0.009]);
   for (const y of [L.spine2.y + 0.0, L.spine2.y + 0.09, L.spine3.y + 0.06]) {
     const z = torsoFront(D, y) + 0.013;
     kit.rigid(icing ? 'trim' : 'gold', icing ? M.trim : M.gold, new THREE.SphereGeometry(0.011, 8, 6), y > L.spine3.y ? 'spine_03' : 'spine_02', [0, y, z + 0.004]);
@@ -2963,9 +3034,10 @@ function dressElf(kit, skin) {
   }
   // límec z cípů
   const nk = limbRadius(D, new THREE.Vector3(0, L.neck.y - 0.005, L.neck.z), new THREE.Vector3(0, 1, 0.15), ['neck', 'chest'], 0.012);
+  if (nc) dressNutcracker(kit, skin, M, nk, beltY);
   const collarPt = new THREE.ConeGeometry(0.03, 0.08, lite ? 4 : 6);
   collarPt.rotateX(Math.PI); collarPt.scale(1, 1, 0.3);
-  for (let i = 0; i < 8; i++) {
+  for (let i = 0; i < (nc ? 0 : 8); i++) {
     const a = ((i + 0.5) / 8) * TAU;
     const R = nk.avg + 0.026;
     const g = collarPt.clone();
@@ -2975,7 +3047,7 @@ function dressElf(kit, skin) {
     kit.rigid('cloth', M.cloth, colorGeo(g, secC), 'spine_03', [nk.c.x + Math.sin(a) * R, L.neck.y - 0.012, nk.c.z + Math.cos(a) * R]);
   }
   // hlava: oči, obočí, nos, čepice
-  addFace(kit, skin, { iris: IRIS[skin.id] || '#2f7a3a', brow: icing ? icingC : (skin.beard ? '#f2f2f2' : hairC) });
+  addFace(kit, skin, { iris: IRIS[skin.id] || '#2f7a3a', brow: nc ? '#1c1c1c' : icing ? icingC : (skin.beard ? '#f2f2f2' : hairC) });
   const top = L.headTop, hz = L.headC.z - 0.008;
   if (skin.hat === 'pointy' || santa) {
     const hatC = santa ? '#c8102e' : secC;
@@ -3007,6 +3079,78 @@ function dressElf(kit, skin) {
   }
 }
 
+// Louskáček: šňůrování, šerpa, epolety, stojáček, šako s chocholem, knír, růžové tváře.
+function dressNutcracker(kit, skin, M, nk, beltY) {
+  const D = kit.D, L = D.L, lite = kit.lite;
+  const gold = NC_GOLD;
+  const boneAt = (y) => (y > L.spine3.y ? 'spine_03' : y > L.spine2.y - 0.02 ? 'spine_02' : 'spine_01');
+  // zlaté šňůrování (husarské) přes hruď
+  const rows = lite ? 4 : 5;
+  for (let i = 0; i < rows; i++) {
+    const y = L.spine2.y - 0.02 + i * ((L.spine3.y + 0.1 - (L.spine2.y - 0.02)) / (rows - 1));
+    const w = 0.075 - i * 0.004;
+    const pts = [];
+    for (let k = 0; k <= 6; k++) {
+      const x = -w + (2 * w * k) / 6;
+      pts.push([x, y + (k % 3 === 0 ? 0 : 0.004), torsoFront(D, y, x) + 0.016]);
+    }
+    kit.rigid('gold', gold, taperTube(pts, 0.0045, 0.0045, lite ? 10 : 18, lite ? 3 : 4), boneAt(y));
+    for (const s of [-1, 1]) kit.rigid('gold', gold, new THREE.TorusGeometry(0.011, 0.0035, 4, lite ? 8 : 12), boneAt(y), [s * (w + 0.008), y, torsoFront(D, y, s * w) + 0.017]);
+  }
+  // bílá šerpa přes rameno k boku (článkovaná, aby se ohýbala s trupem)
+  {
+    const A = [0.15, L.spine3.y + 0.12], B = [-0.15, beltY + 0.02];
+    const n = lite ? 7 : 11;
+    let prev = null;
+    for (let i = 0; i <= n; i++) {
+      const t = i / n;
+      const x = A[0] + (B[0] - A[0]) * t, y = A[1] + (B[1] - A[1]) * t;
+      const p = [x, y, torsoFront(D, y, x) + 0.022];
+      if (prev) {
+        const g = taperTube([prev, p], 0.012, 0.012, 2, lite ? 4 : 6);
+        g.scale(1, 1, 1);
+        kit.rigid('sash', { color: '#f4f1e8', r: 0.75 }, g, boneAt((prev[1] + p[1]) / 2));
+      }
+      prev = p;
+    }
+  }
+  // stojáček
+  kit.rigid('gold', gold, ringAround(nk.c, new THREE.Vector3(0, 1, 0.15).normalize(), nk.avg + 0.014, 0.009, lite ? 12 : 20), 'spine_03');
+  // epolety se třásněmi
+  for (const s of [-1, 1]) {
+    const sh = s > 0 ? L.shL : L.shR;
+    const top = new THREE.CylinderGeometry(0.055, 0.06, 0.016, lite ? 10 : 16);
+    const fr = new THREE.CylinderGeometry(0.062, 0.066, 0.04, lite ? 10 : 20, 1, true);
+    fr.translate(0, -0.025, 0);
+    const ep = mergeGeos([top, fr]);
+    kit.rigid('gold', gold, ep, s > 0 ? 'clavicle_l' : 'clavicle_r', [sh.x - s * 0.01, sh.y + 0.085, sh.z + 0.0], [0, 0, -s * 0.28]);
+  }
+  // šako
+  const top = L.headTop, hz = L.headC.z - 0.006;
+  const baseY = top - 0.05, H = 0.2;
+  const shakoS = { color: '#111116', r: 0.4, sheen: 0.4, sheenC: '#55555e', sheenR: 0.4 };
+  kit.rigid('shako', shakoS, new THREE.CylinderGeometry(0.112, 0.1, H, lite ? 12 : 24), 'Head', [0, baseY + H / 2, hz], [-0.08, 0, 0]);
+  kit.rigid('gold', gold, new THREE.TorusGeometry(0.101, 0.008, 4, lite ? 14 : 24), 'Head', [0, baseY + 0.012, hz + 0.001], [Math.PI / 2 - 0.08, 0, 0]);
+  kit.rigid('gold', gold, new THREE.TorusGeometry(0.111, 0.006, 4, lite ? 14 : 24), 'Head', [0, baseY + H / 2 + (H / 2 - 0.008) * Math.cos(0.08), hz - (H / 2 - 0.008) * Math.sin(0.08)], [Math.PI / 2 - 0.08, 0, 0]);
+  // štít (kšilt)
+  const visor = new THREE.CylinderGeometry(0.1, 0.1, 0.006, lite ? 8 : 14, 1, false, -Math.PI / 2, Math.PI);
+  visor.scale(1, 1, 0.55);
+  kit.rigid('shako', shakoS, visor, 'Head', [0, baseY + 0.004, hz + 0.045], [0.25, 0, 0]);
+  // zlatý štítek vpředu
+  const plate = extG([[0, 0.05], [0.04, 0.03], [0.035, -0.03], [0, -0.05], [-0.035, -0.03], [-0.04, 0.03]], 0.006, 0.002);
+  kit.rigid('gold', gold, plate, 'Head', [0, baseY + 0.1, hz + 0.106], [0.08, Math.PI / 2, 0]);
+  // chochol (bílo-červený)
+  const plume = new THREE.SphereGeometry(1, lite ? 8 : 12, lite ? 6 : 10); plume.scale(0.022, 0.06, 0.022);
+  kit.rigid('plume', { color: '#f4f1ea', r: 0.9, sheen: 0.8, sheenC: '#ffffff', sheenR: 0.6 }, plume, 'Head', [0, baseY + H + 0.05, hz + 0.065], [-0.15, 0, 0]);
+  const plume2 = new THREE.SphereGeometry(1, lite ? 8 : 10, lite ? 6 : 8); plume2.scale(0.016, 0.028, 0.016);
+  kit.rigid('cheek', { color: '#c8102e', r: 0.7 }, plume2, 'Head', [0, baseY + H + 0.005, hz + 0.08]);
+  // velký bílý knír + bradka, malované tváře
+  const must = new THREE.SphereGeometry(0.03, lite ? 8 : 12, lite ? 6 : 8); must.scale(1.45, 0.55, 0.6);
+  for (const s of [-1, 1]) kit.rigid('beard', M.beard, must, 'Head', [s * 0.026, L.eyeY - 0.07, L.headFront - 0.012], [0, s * 0.25, -s * 0.38]);
+  const cheek = new THREE.SphereGeometry(0.017, lite ? 8 : 10, lite ? 6 : 8); cheek.scale(1, 0.75, 0.35);
+  for (const s of [-1, 1]) kit.rigid('cheek', { color: '#c8102e', r: 0.7 }, cheek, 'Head', [s * 0.05, L.eyeY - 0.045, L.headFront - 0.04], [0, s * 0.5, 0]);
+}
+
 // Oči a obočí z původního modelu (skinované ke stejné kostře).
 function addFace(kit, skin, o) {
   const D = kit.D;
@@ -3025,6 +3169,7 @@ function addFace(kit, skin, o) {
 function dressKrampus(kit, skin) {
   const D = kit.D, L = D.L, lite = kit.lite;
   const ember = skin.id === 'ember';
+  const bn = !!skin.bone; // Kostěj: kostěný pancíř, ledové rohy, modrá lucerna
   const beltY = (L.pelvis.y + L.spine1.y) / 2 + 0.03;
   const M = {
     skin: { skinTex: skin.skin, wrinkle: true },
@@ -3074,11 +3219,11 @@ function dressKrampus(kit, skin) {
   if (parts.has('belt')) kit.add('leather', M.leather, colorGeo(parts.get('belt'), skin.sec));
   if (parts.has('hoof')) kit.add('hard', M.hard, colorGeo(parts.get('hoof'), '#16110f'));
   // dlouhý chlupatý šos
-  const sk = skirtGeo(D, { top: beltY - 0.03, hem: L.kneeL.y + 0.06, seg: lite ? 14 : 22, rows: lite ? 3 : 5, pad: 0.035, flare: 0.05, cz: L.pelvis.z + 0.0, curve: 0.8, rag: 0.05 });
+  const sk = skirtGeo(D, { top: beltY - 0.03, hem: bn ? L.kneeL.y - 0.12 : L.kneeL.y + 0.06, seg: lite ? 14 : 22, rows: lite ? 3 : 5, pad: 0.035, flare: bn ? 0.08 : 0.05, cz: L.pelvis.z + 0.0, curve: 0.8, rag: bn ? 0.11 : 0.05 });
   kit.add('fur', { ...M.fur, side: true }, sk.geo);
   // srst: chomáče po celém těle (hustá hříva na ramenou)
   const pushOf = (z) => ({ head: 0.016, neck: 0.026, chest: 0.03, waist: 0.032, pelvis: 0.032, upperarm: 0.026, forearm: 0.022, thigh: 0.03, calf: 0.024 }[z] || 0.02);
-  const f = lite ? 0.32 : 1;
+  const f = (lite ? 0.32 : 1) * (bn ? 0.6 : 1);
   const T = (n) => Math.max(4, Math.round(n * f));
   const tf = { push: pushOf };
   skinTufts(kit, 'tuft', M.tuft, T(150), 11, (z, x, y) => (z === 'chest' || z === 'neck' || z === 'upperarm') && y > L.spine3.y + 0.02, { ...tf, L: [0.07, 0.12], R: [0.014, 0.022], down: 0.6, droop: 0.55 });
@@ -3114,7 +3259,8 @@ function dressKrampus(kit, skin) {
       kit.rigid('metal', M.metal, colorGeo(g, '#55585e'), p.y > L.spine2.y + 0.05 ? 'spine_03' : p.y > L.spine1.y + 0.03 ? 'spine_02' : 'spine_01', [p.x, p.y, p.z]);
     }
   }
-  kit.rigid('metal', M.metal, colorGeo(bellGeo(1.6), '#e3b24a'), 'pelvis', [0.07, beltY - 0.05, torsoFront(D, beltY - 0.05, 0.07) + 0.05]);
+  if (bn) dressBoneKrampus(kit, skin, M, beltY);
+  else kit.rigid('metal', M.metal, colorGeo(bellGeo(1.6), '#e3b24a'), 'pelvis', [0.07, beltY - 0.05, torsoFront(D, beltY - 0.05, 0.07) + 0.05]);
   {
     const rnd = rng(17);
     const list = [];
@@ -3146,7 +3292,7 @@ function dressKrampus(kit, skin) {
   kit.rigid('hard', M.hard, colorGeo(pad, '#' + new THREE.Color(skin.skin).multiplyScalar(0.4).getHexString()), 'Head', [0, L.eyeY - 0.055, L.headFront + 0.06]);
   const tongue = taperTube([[0, 0, 0], [0.004, -0.035, 0.03], [0.012, -0.11, 0.04], [0.016, -0.19, 0.02], [0.02, -0.24, 0.0]], 0.017, 0.009, lite ? 8 : 12, lite ? 5 : 7);
   tongue.scale(1, 1, 0.7);
-  kit.rigid('hard', M.hard, colorGeo(tongue, '#c81c36'), 'Head', [0, L.eyeY - 0.1, L.headFront + 0.035]);
+  if (!bn) kit.rigid('hard', M.hard, colorGeo(tongue, '#c81c36'), 'Head', [0, L.eyeY - 0.1, L.headFront + 0.035]);
   // drápy na prstech
   for (const s of ['l', 'r']) {
     for (const fn of [...FINGERS, 'thumb']) {
@@ -3167,6 +3313,103 @@ function dressKrampus(kit, skin) {
   }
 }
 
+// Kostěj: žebrový pancíř, kostěné nárameníky, obratle, ledové krystaly na rozpraskaných rozích, lucerna s modrým plamenem.
+function dressBoneKrampus(kit, skin, M, beltY) {
+  const D = kit.D, L = D.L, lite = kit.lite;
+  const boneC = '#e4dcc6', crackC = '#6d6556';
+  const iceS = { color: '#4fbfee', r: 0.12, mt: 0.1, env: 1.0, emissive: '#1a9cff', ei: 0.9 };
+  const boneAt = (y) => (y > L.spine3.y ? 'spine_03' : y > L.spine2.y - 0.02 ? 'spine_02' : 'spine_01');
+  // hrudní kost + žebra (přes srst, push hrudi 0.03)
+  const zOf = (y, x) => torsoFront(D, y, x) + 0.042;
+  const yTop = L.spine3.y + 0.12, yBot = L.spine2.y - 0.03;
+  {
+    const pts = [];
+    for (let i = 0; i <= 5; i++) { const y = yTop + (yBot - yTop) * (i / 5); pts.push([0, y, zOf(y, 0) + 0.004]); }
+    kit.rigid('hard', M.hard, colorGeo(taperTube(pts, 0.016, 0.011, lite ? 6 : 12, lite ? 5 : 7), boneC), 'spine_03');
+  }
+  const nR = lite ? 4 : 5;
+  for (let k = 0; k < nR; k++) {
+    const y0 = yTop - 0.03 - k * ((yTop - yBot) / nR);
+    const w = 0.13 + k * 0.012;
+    for (const s of [-1, 1]) {
+      const pts = [];
+      for (let j = 0; j <= 5; j++) {
+        const t = j / 5;
+        const x = s * (0.014 + w * t);
+        const y = y0 - 0.03 * t * t - 0.01 * t;
+        pts.push([x, y, zOf(y, x) - 0.012 * t * t]);
+      }
+      kit.rigid('hard', M.hard, colorGeo(taperTube(pts, 0.012, 0.008, lite ? 6 : 12, lite ? 4 : 6), boneC), boneAt(y0));
+    }
+  }
+  // obratle na zádech
+  for (let i = 0; i < (lite ? 5 : 8); i++) {
+    const y = L.spine1.y + i * ((L.spine3.y + 0.14 - L.spine1.y) / ((lite ? 5 : 8) - 1));
+    const v = new THREE.SphereGeometry(0.022, lite ? 6 : 8, lite ? 4 : 6); v.scale(1.3, 0.7, 0.9);
+    kit.rigid('hard', M.hard, colorGeo(v, boneC), boneAt(y), [0, y, torsoFront(D, y, 0, true) - 0.038]);
+  }
+  // kostěné nárameníky s ostny
+  for (const s of [-1, 1]) {
+    const sh = s > 0 ? L.shL : L.shR;
+    const plate = new THREE.SphereGeometry(1, lite ? 10 : 16, lite ? 6 : 10, 0, TAU, 0, Math.PI * 0.55);
+    plate.scale(0.085, 0.06, 0.08);
+    const parts = [colorGeo(plate, boneC)];
+    for (let i = 0; i < 3; i++) {
+      const sp = new THREE.ConeGeometry(0.011, 0.07 - i * 0.012, 6);
+      sp.translate(0, 0.035, 0);
+      sp.rotateZ(-s * (0.35 + i * 0.12));
+      sp.translate(s * 0.02, 0.045, -0.035 + i * 0.035);
+      parts.push(colorGeo(sp, boneC));
+    }
+    const crack = new THREE.TorusGeometry(0.07, 0.0025, 3, lite ? 10 : 16, Math.PI * 0.6);
+    crack.rotateX(Math.PI / 2); crack.translate(0, 0.022, 0);
+    parts.push(colorGeo(crack, crackC));
+    kit.rigid('hard', M.hard, mergeGeos(parts), s > 0 ? 'clavicle_l' : 'clavicle_r', [sh.x - s * 0.015, sh.y + 0.06, sh.z], [0, 0, -s * 0.3]);
+  }
+  // lucerna s modrým plamenem na řetízku u boku
+  {
+    const y = beltY - 0.13, x = -0.13;
+    const z = torsoFront(D, beltY - 0.05, x) + 0.09;
+    const frame = [];
+    const cap = new THREE.CylinderGeometry(0.018, 0.034, 0.022, 8); cap.translate(0, 0.055, 0); frame.push(cap);
+    const base = new THREE.CylinderGeometry(0.032, 0.03, 0.014, 8); base.translate(0, -0.05, 0); frame.push(base);
+    for (let i = 0; i < 4; i++) { const b = new THREE.CylinderGeometry(0.003, 0.003, 0.1, 4); const a = (i / 4) * TAU + 0.4; b.translate(Math.cos(a) * 0.027, 0, Math.sin(a) * 0.027); frame.push(b); }
+    const ring = new THREE.TorusGeometry(0.012, 0.003, 4, 8); ring.translate(0, 0.075, 0); frame.push(ring);
+    const hook = taperTube([[0, 0.085, 0], [0.005, 0.11, 0.0], [0.01, 0.125, -0.02]], 0.003, 0.003, 4, 3); frame.push(hook);
+    kit.rigid('metal', M.metal, colorGeo(mergeGeos(frame), '#3c434c'), 'pelvis', [x, y, z]);
+    const glass = new THREE.CylinderGeometry(0.025, 0.025, 0.085, lite ? 6 : 10);
+    kit.rigid('ice', iceS, glass, 'pelvis', [x, y, z]);
+    const flame = new THREE.SphereGeometry(0.014, 8, 6); flame.scale(1, 1.7, 1);
+    kit.rigid('glowB', { color: '#9cf0ff', glow: 2.6 }, flame, 'pelvis', [x, y - 0.006, z]);
+  }
+  // ledové krystaly na rozích + praskliny
+  const hornPts = (s) => [[0, 0, 0], [s * 0.035, 0.09, -0.02], [s * 0.12, 0.17, -0.07], [s * 0.21, 0.2, -0.05], [s * 0.25, 0.28, 0.005], [s * 0.23, 0.36, 0.04]];
+  const hz = L.headC.z, top = L.headTop;
+  const rnd = rng(77);
+  for (const s of [-1, 1]) {
+    const hp = hornPts(s);
+    const o = [s * 0.05, top - 0.04, hz];
+    const list = [];
+    for (let i = 0; i < (lite ? 4 : 7); i++) {
+      const seg = 2 + Math.floor(rnd() * 3);
+      const t = rnd();
+      const a = hp[seg], b = hp[seg + 1];
+      const p = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+      const c = new THREE.ConeGeometry(0.006 + rnd() * 0.004, 0.03 + rnd() * 0.03, 5);
+      c.translate(0, 0.015, 0);
+      c.rotateX((rnd() - 0.5) * 1.6); c.rotateZ((rnd() - 0.5) * 1.6 + s * 0.4);
+      c.translate(p[0], p[1], p[2]);
+      list.push(c);
+    }
+    kit.rigid('ice', iceS, mergeGeos(list), 'Head', o);
+  }
+  // řada ostrých zubů místo jazyka
+  for (let i = -2; i <= 2; i++) {
+    const fang = new THREE.ConeGeometry(0.005, 0.02, 5); fang.rotateX(Math.PI);
+    kit.rigid('hard', M.hard, colorGeo(fang, '#f4eedc'), 'Head', [i * 0.009, L.eyeY - 0.105, L.headFront + 0.045 - Math.abs(i) * 0.004]);
+  }
+}
+
 // ------------------------------------------------------------------ materiály postav
 function charMat(spec, lite) {
   const D = CH;
@@ -3179,7 +3422,7 @@ function charMat(spec, lite) {
     const c = new THREE.Color(Math.min(4, t.r / Math.max(0.02, a.r)), Math.min(4, t.g / Math.max(0.02, a.g)), Math.min(4, t.b / Math.max(0.02, a.b)));
     if (lite) m = new THREE.MeshLambertMaterial({ color: c, map: D.skinMap });
     else {
-      m = new THREE.MeshStandardMaterial({ color: c, map: D.skinMap, roughness: spec.wrinkle ? 0.75 : 0.62, metalness: 0 });
+      m = new THREE.MeshStandardMaterial({ color: c, map: D.skinMap, roughness: spec.wrinkle ? 0.75 : spec.lacquer ? 0.3 : 0.62, metalness: 0 });
       if (D.skinNormal) { m.normalMap = D.skinNormal; m.normalScale = new THREE.Vector2(1, 1).multiplyScalar(spec.wrinkle ? 1.6 : 1); }
       if (spec.wrinkle) { m.roughnessMap = texRep('r:wrinkle', [6, 6]); }
     }

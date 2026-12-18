@@ -42,17 +42,21 @@ Pak otevři v prohlížeči **http://localhost:3000**.
 - **Krampusové** vyhrají kolo, když vyřadí všechny skřítky nebo když uhelná bomba vybuchne (40 s po položení).
 - **Skřítci** vyhrají kolo, když vyřadí všechny Krampusy (dokud bomba neleží), zneškodní bombu (6 s držet **E**) nebo vyprší čas.
 - Dokud nejsou obsazené oba týmy, běží **rozcvička**: hráči se oživují po 3 s a mají 16 000 $.
-- Peníze: start 800 $, výhra 3 250–3 500 $, prohra 1 400 $ (+500 za každou další prohru v řadě, max. 3 400 $), odměna za zabití podle zbraně.
+- Peníze: start 800 $, výhra kola 2 400 $ (2 600 $ za výbuch nebo zneškodnění bomby), prohra 1 400 $ (+500 za každou další prohru v řadě, max. 2 400 $), odměna za zabití podle zbraně.
 - Kdo kolo přežije, nechá si zbraně. Kdo padne, začíná znovu s pistolí.
+- **Nálet sobího spřežení:** za **4 zabití v řadě** bez vlastní smrti získáš nálet. Zamiř a stiskni **T** (na mobilu ✈️). Za 3 s (soupeři mezitím vidí na zemi červené kruhy a slyší sirénu) přeletí saně se soby a v řadě přes zamířené místo shodí 7 dárkových bomb. Nálet nezraní tebe ani spoluhráče, střechy před ním chrání. Zabití náletem se do další série nepočítají.
 
 ## Mapy
-Hráči si mapu vybírají hlasováním (klávesa **N** nebo *Menu → Mapa*). Během rozcvičky se mapa změní hned, jak pro ni hlasuje většina. Během zápasu se vítězná mapa načte po jeho konci.
+Hráči si mapu vybírají hlasováním (klávesa **N** nebo *Menu → Mapa*). Jakmile pro mapu hlasuje **většina** hráčů, změní se: v rozcvičce po 5s odpočtu, během zápasu **po skončení aktuálního kola**. Menu ukazuje počty hlasů a kolik jich je potřeba, ve hře se zobrazí „Další mapa: …“. Opětovným klepnutím na mapu svůj hlas zrušíš. Když mapa většinu ztratí, změna se zruší.
 
 | Mapa | Velikost | Popis |
 |---|---|---|
-| Zasněžená vesnice | 128 × 128 m | staré město se zamrzlým kanálem a mosty, brána s tunelem a patrem, hostinec, pekárna se střešní terasou, kostel s hřbitovem (A), pivovar s pavlačí (B) |
-| Santova dílna | 116 × 116 m | výrobní hala s ochozy a lávkou, sklad s bludištěm regálů, průduch v předklonu, balírna s galerií (A), hangár s kanceláří v patře (B), nádraží; boj na krátkou vzdálenost |
-| Zamrzlé jezero | 124 × 124 m | jezero v kotlině, skalní hřbet s jeskyní, vyhlídkový kopec, hájovna, patrová chata s verandou (A), lodenice s molem (B); dlouhé průhledy s krytem |
+| Zasněžená vesnice | 128 × 128 m | staré město se zamrzlým kanálem a mosty, brána s tunelem a patrem, hostinec s plochou střechou (schody a poklop), radnice se síní a venkovním schodištěm na střechu, pekárna se střešní terasou, kostel s hřbitovem (A), pivovar s pavlačí (B) |
+| Santova dílna | 116 × 116 m | výrobní hala s ochozy a lávkou, sklad s bludištěm regálů, průduch v předklonu, balírna s galerií (A), hangár s kanceláří v patře (B), kotelna se schodištěm na střechu, vrátnice a dispečink na rampě s vyhlídkou na střeše; boj na krátkou vzdálenost |
+| Zamrzlé jezero | 124 × 124 m | jezero v kotlině s rybářskými boudami a loděnicí, zamrzlý vodopád, zřícená strážní věž, vysoké návěje dělící pláň na cesty, skalní hřbet s jeskyní, průchozí roubenky, hájovna a bouda u vleku se střechou, patrová chata s vyhlídkovou střechou (A), lodenice s molem (B) |
+| Betlémské městečko | 112 × 112 m | noční pouštní městečko pod betlémskou hvězdou: městská brána, hlavní ulice, náměstí se studnou, klenuté uličky, krytý bazar; tesařova a hrnčířova dílna, dům tkalce a hostinec se střechami; dvůr s betlémskou stájí (A), tržiště se stánky (B) |
+
+Okny se dá střílet (kulky jimi proletí), ale prolézt jimi nejde.
 
 Na ledu to klouže: rozjezd i brzdění trvají déle.
 
@@ -77,8 +81,8 @@ Zbraně mají zpětný ráz (dávka stoupá nahoru a pak se vlní do stran) a na
 
 ## Šatna: skiny a wrapy
 V šatně (klávesa **L** nebo tlačítko v menu) si vybereš vzhled. Ostatní hráči ho uvidí. Na hratelnost nemá vliv.
-- **Skřítci:** Klasický skřítek, Perníček, Mrazík, Sobík, Malý Santa
-- **Krampusové:** Klasický, Uhelný, Ledový, Zlatý, Žhavý
+- **Skřítci:** Klasický skřítek, Perníček, Mrazík, Sobík, Malý Santa, **Louskáček** (gardový kabátec, vysoká čáka, lakovaná dřevěná tvář)
+- **Krampusové:** Klasický, Uhelný, Ledový, Zlatý, Žhavý, **Kostěj** (kostěný hrudní koš, ledově modré oči, lucerna s modrým plamenem)
 - **Wrapy zbraní:** Tovární, Cukrová hůlka, Zlatá ozdoba, Perník s polevou, Ledový krystal, Polární záře, Dárkový papír, Uhel a žár, Svetr se soby, Sněhová kamufláž, Hvězdná noc
 
 ## Ovládání (počítač)
@@ -96,6 +100,7 @@ Všechny klávesy jdou změnit v *Esc → Klávesy*. **H** ve hře ukáže nebo 
 | R | přebít |
 | 1 / 2 / 3, Q, kolečko | výběr zbraně |
 | 4 nebo G | granáty (opakovaným stiskem další druh) |
+| T | nálet (když ho máš za sérii zabití) |
 | B | obchod (čísla 1–9 nakoupí) |
 | E (držet) | položit / zneškodnit bombu |
 | Tab | tabulka skóre |

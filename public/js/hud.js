@@ -11,7 +11,7 @@ const el = {};
   'progress', 'progress-label', 'progress-fill', 'bomb-hint', 'spectate', 'hitmarker', 'scope', 'flashbang',
   'damage-flash', 'dmg-dirs', 'dmg-numbers', 'chat-log', 'chat-input', 'buy-menu', 'buy-items', 'buy-money',
   'scoreboard', 'sb-e', 'sb-k', 'sb-score-e', 'sb-score-k', 'sb-spec', 'radar', 'crosshair', 'prompts',
-  'keyhelp', 'fps', 'map-list', 'bind-list',
+  'keyhelp', 'fps', 'map-list', 'bind-list', 'map-status', 'map-change',
 ].forEach((id) => { el[id] = $(id); });
 
 export { el };
@@ -147,7 +147,7 @@ export function spectateText(text) {
 export function killfeed(killer, victim, weapon, head, mine, backstab) {
   const div = document.createElement('div');
   div.className = 'kf' + (mine ? ' mine' : '');
-  const wname = weapon === 'bomb' ? '💣 bomba' : (WEAPONS[weapon] ? WEAPONS[weapon].name : weapon);
+  const wname = weapon === 'bomb' ? '💣 bomba' : weapon === 'air' ? '✈️ nálet' : (WEAPONS[weapon] ? WEAPONS[weapon].name : weapon);
   const kk = killer ? `<span class="${(killer.tm || '').toLowerCase()}">${esc(killer.n)}</span>` : '';
   div.innerHTML = `${kk}<span class="w">[${esc(wname)}${head ? ' · 🎯 hlava' : ''}${backstab ? ' · do zad' : ''}]</span><span class="${(victim.tm || '').toLowerCase()}">${esc(victim.n)}</span>`;
   el.killfeed.prepend(div);
@@ -237,14 +237,42 @@ export function renderBuy(me, touch) {
 // ---------------------------------------------------------------- hlasování o mapě
 export function renderMapVote(snap, myVote) {
   const v = snap ? snap.vt || {} : {};
+  const players = snap ? snap.pl.length : 0;
+  const need = Math.floor(players / 2) + 1;
+  const mc = snap ? snap.mc : null;
+  const warm = snap && snap.st === 'warmup';
+  let status;
+  if (mc && MAPS[mc.id]) {
+    status = `✅ Další mapa: <b>${esc(MAPS[mc.id].name)}</b> – ${mc.tl >= 0 ? `změna za ${Math.ceil(mc.tl)} s` : 'změní se po tomto kole'}.`;
+  } else {
+    status = `Mapa se změní, jakmile pro ni hlasuje <b>${need} z ${players}</b> hráčů (většina). ${warm ? 'V rozcvičce za 5 s.' : 'Během zápasu po skončení kola.'} Opětovným klepnutím svůj hlas zrušíš.`;
+  }
+  el['map-status'].innerHTML = status;
   el['map-list'].innerHTML = MAP_IDS.map((id) => {
     const m = MAPS[id];
     const cur = snap && snap.map === id;
-    return `<button class="map-item ${cur ? 'current' : ''} ${myVote === id ? 'voted' : ''}" data-map="${id}">
-      <span class="nm">${esc(m.name)} ${cur ? '<small>(hraje se)</small>' : ''}</span>
+    const n = v[id] || 0;
+    const pct = players ? Math.min(100, Math.round(n / need * 100)) : 0;
+    const next = mc && mc.id === id;
+    return `<button class="map-item ${cur ? 'current' : ''} ${myVote === id ? 'voted' : ''} ${next ? 'next' : ''}" data-map="${id}" ${cur ? 'disabled' : ''}>
+      <span class="nm">${esc(m.name)} ${cur ? '<small>(hraje se)</small>' : ''}${next ? '<small class="nx">➜ další mapa</small>' : ''}</span>
       <span class="info">${esc(m.desc)}</span>
-      <span class="info">Velikost ${m.half * 2} × ${m.half * 2} m · hlasy: <b>${v[id] || 0}</b>${myVote === id ? ' · ✔ tvůj hlas' : ''}</span></button>`;
+      ${cur ? '' : `<span class="votebar"><i style="width:${pct}%"></i></span>`}
+      <span class="info">Velikost ${m.half * 2} × ${m.half * 2} m${cur ? '' : ` · hlasy: <b>${n}/${need}</b>${myVote === id ? ' · ✔ tvůj hlas (klepni znovu pro zrušení)' : ''}`}</span></button>`;
   }).join('');
+}
+
+// banner o naplánované změně mapy (ve hře)
+let lastMc = '';
+export function mapChangeBanner(snap) {
+  const mc = snap ? snap.mc : null;
+  const key = mc && MAPS[mc.id] ? mc.id + ':' + (mc.tl >= 0 ? Math.ceil(mc.tl) : 'r') : '';
+  if (key === lastMc) return;
+  lastMc = key;
+  const b = el['map-change'];
+  if (!key) { b.classList.add('hidden'); return; }
+  b.classList.remove('hidden');
+  b.innerHTML = `🗺 Další mapa: <b>${esc(MAPS[mc.id].name)}</b> · ${mc.tl >= 0 ? `za ${Math.ceil(mc.tl)} s` : 'po tomto kole'}`;
 }
 
 // ---------------------------------------------------------------- nápověda kláves
@@ -253,14 +281,14 @@ export function renderKeyHelp(touch) {
     el.keyhelp.innerHTML = `<b>Ovládání dotykem</b>
       <div>Levý palec: pohyb (joystick) · úplně dopředu = sprint</div><div>Tah pravou stranou: míření</div>
       <div>🔥 střelba (táhni i při střelbě) · ⤒ skok · ⤓ podřep</div>
-      <div>↻ přebít · 🔀 zbraň · 💣 granát · 🎯 zaměřit</div><div>✋ položit / zneškodnit bombu</div>`;
+      <div>↻ přebít · 🔀 zbraň · 💣 granát · 🎯 zaměřit · ✈️ nálet</div><div>✋ položit / zneškodnit bombu</div>`;
     return;
   }
   const rows = [
     [`${k('forward')}${k('left')}${k('back')}${k('right')}`, 'pohyb'],
     [k('jump'), 'skok'], [k('crouch'), 'podřep'], [k('sprint'), 'sprint'], [k('walk'), 'tichá chůze'],
     ['<kbd>LTM</kbd>', 'střelba / hod'], ['<kbd>PTM</kbd>', 'zaměřit / úder / krátký hod'],
-    [k('reload'), 'přebít'], [`${k('slot1')}–${k('slot4')}`, 'zbraně'], [k('nade'), 'granát'],
+    [k('reload'), 'přebít'], [`${k('slot1')}–${k('slot4')}`, 'zbraně'], [k('nade'), 'granát'], [k('airstrike'), 'nálet (série)'],
     [k('use'), 'bomba (držet)'], [k('buy'), 'obchod'], [k('scoreboard'), 'skóre'],
     [k('chat'), 'chat'], [k('mapvote'), 'mapa'], [k('locker'), 'šatna'], [k('team'), 'tým'],
     ['<kbd>Esc</kbd>', 'menu a nastavení'], [k('help'), 'nápověda'],

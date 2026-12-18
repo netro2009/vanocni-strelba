@@ -2,6 +2,7 @@
 import { spawn } from 'node:child_process';
 import { setTimeout as sleep } from 'node:timers/promises';
 import WebSocket from 'ws';
+import { ECON } from '../shared/constants.js';
 
 const PORT = 3999;
 const srv = spawn(process.execPath, ['server.js'], { env: { ...process.env, PORT: String(PORT) }, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -71,14 +72,33 @@ try {
   check(a.snap.map === 'vesnice', 'výchozí mapa vesnice');
   // hlasování o mapě během rozcvičky (1 hráč = většina)
   a.send({ t: 'vote', map: 'dilna' });
-  check(await waitFor(() => a.snap.map === 'dilna', 2000), 'hlasováním se přepnulo na Santovu dílnu');
+  check(await waitFor(() => a.snap.mc && a.snap.mc.id === 'dilna' && a.snap.mc.tl > 0, 2000), 'většina → odpočet změny mapy');
+  check(a.snap.map === 'vesnice', 'během odpočtu se hraje dál stará mapa');
+  // zrušení hlasu odpočet zastaví (hlasovat jde nejvýš jednou za 0,4 s)
+  await sleep(450);
+  a.send({ t: 'vote', map: 'dilna' });
+  check(await waitFor(() => a.snap.mc === null, 2000), 'opětovný klik hlas zruší a změna se zastaví');
+  await sleep(450);
+  a.send({ t: 'vote', map: 'dilna' });
+  check(await waitFor(() => a.snap.map === 'dilna', 8000), 'po odpočtu se přepnulo na Santovu dílnu');
+  check(a.snap.mc === null && a.me.vote === null, 'po změně jsou hlasy vynulované');
   check(await waitFor(() => a.self() && a.self().a === 1, 2000), 'po změně mapy hráč znovu ožil');
+  await sleep(450);
   a.send({ t: 'vote', map: 'vesnice' });
-  check(await waitFor(() => a.snap.map === 'vesnice', 2000), 'a zpět na vesnici');
+  check(await waitFor(() => a.snap.map === 'vesnice', 8000), 'a zpět na vesnici');
   await waitFor(() => a.self() && a.self().a === 1, 2000);
+  await sleep(450);
+  a.send({ t: 'vote', map: 'neexistuje' });
+  await sleep(450);
+  a.send({ t: 'vote', map: { x: 1 } });
+  await sleep(450);
+  a.send({ t: 'vote', map: 'constructor' });
+  await new Promise((r) => setTimeout(r, 200));
+  check(a.snap.mc === null && a.me.vote === null, 'neplatný hlas se ignoruje');
+  a.msgs.length = 0;
 
   b.send({ t: 'join', name: 'Beta', team: 'K' });
-  check(await waitFor(() => a.has('announce'), 3000, 'oznámení'), 'oznámení o startu zápasu');
+  check(await waitFor(() => a.has('announce', (m) => /začíná/.test(m.text)), 3000, 'oznámení'), 'oznámení o startu zápasu');
   check(await waitFor(() => a.snap && a.snap.st === 'freeze', 9000, 'freeze'), 'zápas začal → nákupní čas (freeze)');
   check(a.me.$ === 800 && b.me.$ === 800, `startovní peníze 800 (A=${a.me.$}, B=${b.me.$})`);
   check(b.has('notice', (m) => m.text.includes('bombu')), 'Krampus dostal bombu');
@@ -135,7 +155,7 @@ try {
   check(await waitFor(() => a.has('roundEnd'), 3000, 'roundEnd'), 'konec kola po vyřazení');
   const re = a.msgs.find((m) => m.t === 'roundEnd');
   check(re && re.w === 'E' && re.score.E === 1, 'skřítci vedou 1:0');
-  check(await waitFor(() => a.me.$ === 100 + 300 + 3250, 2000), `odměny: zabití + výhra (A má $${a.me.$})`);
+  check(await waitFor(() => a.me.$ === 100 + 300 + ECON.winElim, 2000), `odměny: zabití + výhra (A má $${a.me.$})`);
   check(b.me.$ === 800 + 1400, `prohra: $1400 (B má $${b.me.$})`);
   check(b.has('kill') && b.self().a === 0, 'B je mrtvý');
 

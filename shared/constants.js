@@ -136,19 +136,33 @@ export const ECON = {
   startMoney: 800,
   warmupMoney: 16000,
   maxMoney: 16000,
-  winElim: 3250,
-  winTime: 3250,
-  winBomb: 3500,
-  winDefuse: 3500,
+  winElim: 2400,
+  winTime: 2400,
+  winBomb: 2600,
+  winDefuse: 2600,
   lossBase: 1400,
   lossStep: 500,
-  lossMax: 3400,
+  lossMax: 2400,   // prohra nikdy nevynese víc než výhra
   plantReward: 300,
   defuseReward: 300,
   plantTeamBonus: 800,
 };
 
 export const BOMB = { radius: 20, damage: 400 };
+
+// Nálet sobího spřežení: dostaneš ho za sérii zabití bez vlastní smrti.
+// Bomby dopadají v řadě podél směru pohledu přes zamířené místo.
+export const AIRSTRIKE = {
+  streak: 4,        // počet zabití v řadě
+  delay: 3,         // s od vyvolání do první bomby (varování na zemi)
+  bombs: 7,
+  spacing: 3.4,     // m mezi bombami
+  interval: 0.16,   // s mezi bombami
+  radius: 5.5,
+  damage: 130,
+  maxRange: 90,     // jak daleko lze nálet navést
+  height: 34,       // výška letu saní
+};
 
 // Hod granátem – sdílí server i náhled trajektorie v prohlížeči.
 export const THROW = { far: 19, near: 9, up: 2.2, inherit: 0.8, maxInherit: 8 };

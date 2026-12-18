@@ -820,6 +820,41 @@ export function uiClick() {
   osc(v, v.t, { f0: 1800, att: 0.001, dec: 0.045, peak: 0.2 });
 }
 
+// Nálet: varovná siréna (stoupá a klesá) – hraje se u hráče
+export function airWarn() {
+  if (!ready()) return;
+  const v = voice(null, 0.55, { wetS: 0.3, wetL: 0.15, dur: 2.6 });
+  if (!v) return;
+  for (let i = 0; i < 2; i++) {
+    const t = v.t + i * 1.0;
+    osc(v, t, { f0: 520, f1: 980, sweep: 0.5, type: 'sawtooth', att: 0.05, dec: 0.9, peak: 0.1 });
+    osc(v, t + 0.5, { f0: 980, f1: 520, sweep: 0.45, type: 'triangle', att: 0.02, dec: 0.5, peak: 0.12 });
+  }
+}
+
+// Nálet: přelet sobího spřežení – hukot větru a rolničky (pos = místo nad zemí)
+export function sleighFly(pos) {
+  if (!ready()) return;
+  const v = voice(pos, 1.3, { rolloff: 0.03, wetS: 0.3, wetL: 0.35, dur: 2.4 });
+  if (!v) return;
+  const t = v.t;
+  nz(v, t, { buf: 'brown', type: 'bandpass', f: 220, f2: 90, q: 0.8, att: 0.6, dec: 1.5, peak: 0.6, sweep: 2 });
+  nz(v, t, { type: 'bandpass', f: 1400, f2: 500, q: 1.2, att: 0.5, dec: 1.2, peak: 0.12, sweep: 1.7 });
+  for (let i = 0; i < 12; i++) {
+    const tb = t + 0.15 + i * 0.13;
+    nz(v, tb, { type: 'bandpass', f: 7000, q: 3, att: 0.002, dec: 0.07, peak: 0.1 });
+    ping(v, tb + 0.01, rnd(4100, 4900), 0.035, 0.12);
+  }
+}
+
+// Nálet: hvizd padající bomby
+export function bombWhistle(pos) {
+  if (!ready()) return;
+  const v = voice(pos, 0.7, { rolloff: 0.05, wetS: 0.2, dur: 1.0 });
+  if (!v) return;
+  osc(v, v.t, { f0: 2200, f1: 700, sweep: 0.8, att: 0.05, dec: 0.75, peak: 0.07 });
+}
+
 export function getContext() { return A && A.live ? A.ctx : null; }
 
 // ------------------------------------------------------------------ ladění / testy

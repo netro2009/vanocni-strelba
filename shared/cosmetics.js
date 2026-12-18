@@ -7,6 +7,7 @@ export const SKINS = {
     { id: 'frost', name: 'Mrazík', main: '#cfeaff', sec: '#2f7dd2', skin: '#eaf6ff', trim: '#ffffff', hat: 'pointy', boots: '#2f4a7a' },
     { id: 'reindeer', name: 'Sobík', main: '#7a4a24', sec: '#5a3418', skin: '#a06a3a', trim: '#e8d8b0', hat: 'antlers', boots: '#2a1a0c', nose: '#ff2020' },
     { id: 'santa', name: 'Malý Santa', main: '#c8102e', sec: '#1a1a1a', skin: '#f1c7a3', trim: '#ffffff', hat: 'santa', boots: '#111111', beard: true },
+    { id: 'nutcracker', name: 'Louskáček', main: '#b3122e', sec: '#16183a', skin: '#f4d6b8', trim: '#e3b24a', hat: 'shako', boots: '#0e0e10', pants: '#f3efe4', nutcracker: true },
   ],
   K: [
     { id: 'classic', name: 'Klasický Krampus', main: '#3a2a22', sec: '#1a1010', skin: '#5a1c14', fur: '#241812', horn: '#e8dcc0', eyes: '#ffdd00' },
@@ -14,6 +15,7 @@ export const SKINS = {
     { id: 'ice', name: 'Ledový', main: '#5b7fa6', sec: '#2c4a70', skin: '#9cc8f0', fur: '#e0f0ff', horn: '#ffffff', eyes: '#40e0ff' },
     { id: 'gold', name: 'Zlatý', main: '#6b4a12', sec: '#3a2808', skin: '#8a5a14', fur: '#d4a52a', horn: '#ffd36b', eyes: '#ffffff' },
     { id: 'ember', name: 'Žhavý', main: '#4a0e0a', sec: '#220606', skin: '#8a1a10', fur: '#ff6a1a', horn: '#2a2a2a', eyes: '#ffee55' },
+    { id: 'bone', name: 'Kostěj', main: '#151518', sec: '#3a3d44', skin: '#d6c6b2', fur: '#62656e', horn: '#e9e3d0', eyes: '#58d8ff', bone: true },
   ],
 };
 
