@@ -1976,7 +1976,7 @@ function chainGeo(lite) {
 // Kde je držák zbraně (v prostoru „arms“ = ramena) podle typu.
 const HOLD = {
   long: { pos: [0.12, -0.17, -0.25] },
-  pistol: { pos: [0.05, -0.1, -0.48] },
+  pistol: { pos: [0.16, -0.1, -0.48], left: [-0.24, -0.48, -0.05], free: true }, // jen pravá ruka
   knife: { pos: [0.21, -0.28, -0.3], left: [-0.24, -0.5, -0.02], free: true },
   nade: { pos: [0.22, -0.2, -0.3], left: [-0.24, -0.46, -0.1], free: true },
 };
@@ -2074,7 +2074,8 @@ function makePlayerModelLegacy(team, skinId = 'classic', opts = {}) {
     const h = hold;
     const sc = WEAPON_SCALE_3P;
     baseR.set(h.pos[0], h.pos[1] - 0.01, h.pos[2] + 0.03);
-    if (holdInfo && holdInfo.left) baseL.set(h.pos[0] + holdInfo.left[0] * sc, h.pos[1] + holdInfo.left[1] * sc - 0.02, h.pos[2] + holdInfo.left[2] * sc + 0.02);
+    if (h.free && h.left) baseL.set(h.left[0], h.left[1], h.left[2]);
+    else if (holdInfo && holdInfo.left) baseL.set(h.pos[0] + holdInfo.left[0] * sc, h.pos[1] + holdInfo.left[1] * sc - 0.02, h.pos[2] + holdInfo.left[2] * sc + 0.02);
     else if (holdInfo && holdInfo.type === 'pistol') baseL.set(h.pos[0] - 0.045, h.pos[1] - 0.03, h.pos[2] + 0.04);
     else if (h.left) baseL.set(h.left[0], h.left[1], h.left[2]);
     else baseL.set(-0.24, -0.46, -0.1);
@@ -3496,7 +3497,7 @@ function skinnedTemplate(team, skinId, lite) {
 // Kde je zbraň vůči středu ramen (osy postavy: +x vpravo, +y nahoru, −z vpřed), podle typu.
 const SK_HOLD = {
   long: { pos: [0.085, -0.1, -0.2], left: true },
-  pistol: { pos: [0.04, -0.06, -0.43], left: 'pistol' },
+  pistol: { pos: [0.17, -0.05, -0.45], free: true }, // pistole jen v pravé ruce
   knife: { pos: [0.2, -0.33, -0.3], free: true },
   nade: { pos: [0.22, -0.2, -0.3], free: true },
 };
@@ -3908,37 +3909,99 @@ function makeSkinnedViewHands(team, skinId, opts = {}) {
     group.add(m);
   }
   const B = (n) => bones[D.boneIndex.get(n)];
+  const upR = B('upperarm_r'), loR = B('lowerarm_r'), haR = B('hand_r');
+  const upL = B('upperarm_l'), loL = B('lowerarm_l'), haL = B('hand_l');
   // kostra natočená dopředu (−Z), ramena přesunutá tak, aby ruce pohodlně dosáhly na zbraň
   rig.quaternion.premultiply(new THREE.Quaternion().setFromAxisAngle(_Y, Math.PI));
   rig.position.set(0, -1.5, 0.35);
   group.updateMatrixWorld(true);
+  // Rámec zbraně = souřadnice této skupiny, když zbraň stojí v klidové poloze (úchop v počátku).
   const gripR = { p: new THREE.Vector3(), q: new THREE.Quaternion() }, gripL = { p: new THREE.Vector3(), q: new THREE.Quaternion() };
   const handR = new THREE.Vector3(0, -0.03, 0.02), handL = new THREE.Vector3(0, -0.04, -0.25);
   gripPose('r', 'long', null, gripR);
   gripPose('l', 'long', handL, gripL);
-  // pravá ruka: úchop ~ v handR
   const tR = gripR.p.clone().add(handR);
   const tL = gripL.p.clone();
   const place = (up, wrist, offs) => {
     const want = wrist.clone().add(offs);
     up.parent.updateMatrixWorld(true);
-    const local = up.parent.worldToLocal(want.clone().applyMatrix4(group.matrixWorld));
-    up.position.copy(local);
+    up.position.copy(up.parent.worldToLocal(want.applyMatrix4(group.matrixWorld)));
   };
+  place(upR, tR, new THREE.Vector3(0.11, -0.2, 0.36));
+  place(upL, tL, new THREE.Vector3(-0.2, -0.22, 0.34));
   group.updateMatrixWorld(true);
-  place(B('upperarm_r'), tR, new THREE.Vector3(0.11, -0.2, 0.36));
-  place(B('upperarm_l'), tL, new THREE.Vector3(-0.2, -0.22, 0.34));
-  group.updateMatrixWorld(true);
-  const toW = (v) => v.clone().applyMatrix4(group.matrixWorld);
-  const gq = group.getWorldQuaternion(new THREE.Quaternion());
-  // výchozí natočení paží zhruba dopředu, aby IK měla stabilní start
-  ikArm(B('upperarm_r'), B('lowerarm_r'), B('hand_r'), toW(tR), new THREE.Vector3(0.5, -1, 0.3).applyQuaternion(gq), gq.clone().multiply(gripR.q), 1);
-  ikArm(B('upperarm_l'), B('lowerarm_l'), B('hand_l'), toW(tL), new THREE.Vector3(-0.7, -1, 0.2).applyQuaternion(gq), gq.clone().multiply(gripL.q), 1);
+  // klidové hodnoty kostí: IK se každý snímek počítá od nich (žádné sčítání chyb)
+  const chain = [upR, loR, haR, upL, loL, haL];
+  const restQ = chain.map((b) => b.quaternion.clone());
+  const shR = upR.position.clone(), shL = upL.position.clone();
+  // délky paží (ve skupině) pro hlídání dosahu
+  const reach = (up, lo, ha) => {
+    const a = up.getWorldPosition(new THREE.Vector3()), b = lo.getWorldPosition(new THREE.Vector3()), c = ha.getWorldPosition(new THREE.Vector3());
+    const s = group.getWorldScale(new THREE.Vector3()).x || 1;
+    return (a.distanceTo(b) + b.distanceTo(c)) / s;
+  };
+  const reachR = reach(upR, loR, haR) * 0.97, reachL = reach(upL, loL, haL) * 0.97;
+  // volná levá ruka: spuštěná dolů podél těla, mimo záběr
+  const freeL = new THREE.Vector3(-0.3, -0.72, 0.16);
+  const freeLq = new THREE.Quaternion();
+  handQuat('l', new THREE.Vector3(0.1, -1, -0.15), new THREE.Vector3(1, 0, 0.1), freeLq);
+  let leftOn = 1, curlL = null;
+
+  const _m = new THREE.Matrix4(), _p = new THREE.Vector3(), _q = new THREE.Quaternion(), _s = new THREE.Vector3();
+  const wT = new THREE.Vector3(), wQ = new THREE.Quaternion(), gQ = new THREE.Quaternion(), pole = new THREE.Vector3();
+  const tgt = new THREE.Vector3(), sh = new THREE.Vector3(), lq = new THREE.Quaternion();
+  // Posune rameno za rukou, když by cíl byl mimo dosah (trup se nakloní), aby ruka nikdy neodskočila od zbraně.
+  function shoulderFor(up, rest, target, maxR) {
+    up.position.copy(rest);
+    up.parent.updateMatrixWorld(true);
+    sh.copy(rest).applyMatrix4(up.parent.matrixWorld);
+    group.worldToLocal(sh);
+    const d = sh.distanceTo(target);
+    if (d > maxR) {
+      sh.lerp(target, (d - maxR) / d);
+      group.localToWorld(sh);
+      up.position.copy(up.parent.worldToLocal(sh));
+    }
+  }
+  /**
+   * Napozuje ruce na zbraň. frame = Matrix4 rámce zbraně v souřadnicích této skupiny,
+   * hand = Matrix4 rámce, kde je pravá ruka (u triků s nožem se nůž hýbe sám a ruka zůstává),
+   * twoHands = levá ruka drží zbraň, jinak je spuštěná dolů.
+   */
+  function update(frame, hand, twoHands, dt = 0) {
+    leftOn += ((twoHands ? 1 : 0) - leftOn) * Math.min(1, dt > 0 ? dt * 9 : 1);
+    if (leftOn < 0.002) leftOn = 0; else if (leftOn > 0.998) leftOn = 1;
+    for (let i = 0; i < chain.length; i++) chain[i].quaternion.copy(restQ[i]);
+    group.updateMatrixWorld(true);
+    group.getWorldQuaternion(gQ);
+    // pravá ruka
+    (hand || frame).decompose(_p, _q, _s);
+    tgt.copy(tR).applyMatrix4(hand || frame);
+    shoulderFor(upR, shR, tgt, reachR);
+    group.updateMatrixWorld(true);
+    wT.copy(tgt).applyMatrix4(group.matrixWorld);
+    wQ.copy(gQ).multiply(_q).multiply(gripR.q);
+    pole.set(0.5, -1, 0.3).applyQuaternion(gQ);
+    ikArm(upR, loR, haR, wT, pole, wQ, 1);
+    // levá ruka: mezi úchopem na zbrani a spuštěnou polohou
+    frame.decompose(_p, _q, _s);
+    tgt.copy(tL).applyMatrix4(frame).lerp(freeL, 1 - leftOn);
+    lq.copy(_q).multiply(gripL.q).slerp(freeLq, 1 - leftOn);
+    shoulderFor(upL, shL, tgt, reachL);
+    group.updateMatrixWorld(true);
+    wT.copy(tgt).applyMatrix4(group.matrixWorld);
+    wQ.copy(gQ).multiply(lq);
+    pole.set(-0.7, -1, 0.2 + 0.4 * (1 - leftOn)).applyQuaternion(gQ);
+    ikArm(upL, loL, haL, wT, pole, wQ, 1);
+    const want = leftOn > 0.5 ? CURL_SUPPORT : CURL_RELAX;
+    if (want !== curlL) { curlL = want; curlFingers(bones, 'l', want); }
+    group.updateMatrixWorld(true);
+  }
   curlFingers(bones, 'r', CURL_GRIP);
-  curlFingers(bones, 'l', CURL_SUPPORT);
-  group.updateMatrixWorld(true);
+  update(_m.identity(), null, true);
   return {
     group,
+    update,
     dispose() { group.removeFromParent(); skeleton.dispose(); },
   };
 }

@@ -123,6 +123,11 @@ camera.add(viewModel);
 const VM_BASE = new THREE.Vector3(0.2, -0.2, -0.42);
 viewModel.position.copy(VM_BASE);
 viewModel.scale.setScalar(0.7);
+// paže: ramena jsou „u těla“ (hýbou se se zbraní jen částečně), lokty a zápěstí dopočítá IK
+const vmArms = new THREE.Group();
+camera.add(vmArms);
+vmArms.position.copy(VM_BASE);
+vmArms.scale.setScalar(0.7);
 let vmWeapon = null, vmWeaponKey = '', vmHands = null, vmHandsKey = '';
 let vmKick = 0, vmSwing = 0, vmHeavy = 0;
 // animace zbraně v ruce: trik / prohlídka (F) a útok nožem
@@ -153,10 +158,10 @@ function setViewHands() {
   const team = S.team === 'K' ? 'K' : 'E';
   const id = team + ':' + settings.cos.skin[team];
   if (id === vmHandsKey && vmHands) return;
-  if (vmHands) { viewModel.remove(vmHands.group); disposeModel(vmHands); }
+  if (vmHands) { vmArms.remove(vmHands.group); disposeModel(vmHands); }
   vmHands = makeViewHands(team, settings.cos.skin[team], { view: true, lite: settings.quality === 'low' });
   vmHandsKey = id;
-  viewModel.add(vmHands.group);
+  vmArms.add(vmHands.group);
 }
 setViewWeapon('pistol');
 setViewHands();
@@ -1609,9 +1614,11 @@ function updateCamera() {
     camera.position.set(e[0], e[1], e[2]);
     camera.rotation.set(S.pitch + S.punch, S.yaw + S.punchYaw, 0);
     viewModel.visible = !S.scoped;
+    vmArms.visible = viewModel.visible;
     hud.spectateText(null);
   } else {
     viewModel.visible = false;
+    vmArms.visible = false;
     const sinceDeath = performance.now() - S.deathTime;
     const target = S.joined && (sinceDeath > 2000 || !S.deathTime) ? spectateTarget() : null;
     S.spectate = target;
@@ -1679,6 +1686,7 @@ function updateViewModel(dt, time) {
   viewModel.rotation.set(vmKick * (0.15 - 0.1 * ad) + knifeRot - aimingNade * 0.5 - sa * 0.35, sa * 0.6, (reloading ? 0.35 : 0) + sa * 0.25);
   if (vmSwing <= 0) vmHeavy = 0;
   animateHeldWeapon(dt);
+  updateViewArms(dt);
   muzzleLight.intensity = Math.max(0, muzzleLight.intensity - dt * 90);
   flashSprite.material.opacity = Math.max(0, flashSprite.material.opacity - dt * 25);
   if (vmWeapon && vmWeapon.muzzle) {
@@ -1686,6 +1694,36 @@ function updateViewModel(dt, time) {
     camera.worldToLocal(tmpV);
     flashSprite.position.copy(tmpV);
   }
+}
+
+// ---------------------------------------------------------------- paže v pohledu z první osoby
+// Oběma rukama se drží jen dlouhé zbraně; pistole, nůž, granáty a bomba jen pravou rukou.
+const TWO_HANDED = new Set(['smg', 'shotgun', 'rifle', 'sniper']);
+const _armM = new THREE.Matrix4(), _armRest = new THREE.Matrix4(), _armFrame = new THREE.Matrix4(), _armHand = new THREE.Matrix4();
+const _armQ = new THREE.Quaternion(), _armE = new THREE.Euler(), _armOne = new THREE.Vector3(1, 1, 1);
+function updateViewArms(dt) {
+  if (!vmHands || !vmHands.update || !vmWeapon || !vmRest) return;
+  // ramena následují pohyb zbraně jen zčásti (trup se lehce nakloní), zbytek vyrovnají lokty
+  const vp = viewModel.position, vr = viewModel.rotation;
+  vmArms.position.set(
+    VM_BASE.x + (vp.x - VM_BASE.x) * 0.3,
+    VM_BASE.y + (vp.y - VM_BASE.y) * 0.45,
+    VM_BASE.z + (vp.z - VM_BASE.z) * 0.3,
+  );
+  _armE.set(vr.x * 0.2, vr.y * 0.2, vr.z * 0.15);
+  vmArms.quaternion.setFromEuler(_armE);
+  vmArms.updateMatrix();
+  viewModel.updateMatrix();
+  vmWeapon.group.updateMatrix();
+  // rámec zbraně v souřadnicích paží: paže⁻¹ · pohled · zbraň · klid⁻¹
+  _armRest.compose(vmRest.p, vmRest.q, _armOne).invert();
+  _armM.copy(vmArms.matrix).invert().multiply(viewModel.matrix);
+  _armFrame.copy(_armM).multiply(vmWeapon.group.matrix).multiply(_armRest);
+  // při triku se nůž točí / letí sám, ruka zůstává v klidové poloze vůči pohledu
+  const trick = vmTrick && vmTrick.kind !== 'draw' && vmTrick.kind !== 'inspect' && vmTrick.kind !== 'gun';
+  const hand = trick ? _armHand.copy(_armM) : null;
+  vmArms.updateMatrixWorld(true);
+  vmHands.update(_armFrame, hand, TWO_HANDED.has(S.current), dt);
 }
 
 // ---------------------------------------------------------------- triky s nožem a prohlídka zbraně

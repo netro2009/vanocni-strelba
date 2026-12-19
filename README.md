@@ -156,7 +156,8 @@ Na slabších telefonech nastav v menu kvalitu grafiky na *Nízká* (na dotykov�
 - Server (`server.js`) rozhoduje o zásazích, penězích, kolech, granátech i bombě. Zásahy počítá s kompenzací zpoždění, takže střelba sedí i s pingem.
 - Fyzika (pohyb, schody, granáty) je ve sdíleném kódu v `shared/`, takže náhled hodu v prohlížeči přesně odpovídá tomu, co spočítá server.
 - Grafika běží na Three.js: PBR materiály, měkké stíny, tone mapping a na vysoké kvalitě i záře (bloom).
-- Postavy jsou skutečné lidské modely s kostrou a animacemi (chůze, běh, sprint, podřep, smrt), na které hra za běhu „ušije“ kostýmy skřítků a krampusů. Zbraň drží obouruč a míří tam, kam se hráč dívá.
+- Postavy jsou skutečné lidské modely s kostrou a animacemi (chůze, běh, sprint, podřep, smrt), na které hra za běhu „ušije“ kostýmy skřítků a krampusů. Pušky, samopal a brokovnici drží obouruč, pistoli, nůž a granáty jen v pravé ruce. Zbraň míří tam, kam se hráč dívá.
+- Ruce v pohledu z první osoby jsou napojené na ramena u těla a za zbraní je vede IK: lokty se při sekání, bodnutí i přebíjení ohýbají a volná levá ruka se spustí dolů.
 - Zvuky zbraní se syntetizují za běhu (WebAudio): třesk, tlaková vlna, mechanika závěru, nábojnice, ozvěna podle vzdálenosti a zpoždění podle rychlosti zvuku. Žádné zvukové soubory se nestahují.
 - Hudba (`public/js/music.js`) je syntetizovaná WebAudio: plánovač s předstihem, 32taktová forma A–B–A–C, vlastní dozvuk a samostatná hlasitost.
 - Mapy jsou v `shared/maps/`. Novou mapu přidáš souborem a zápisem v `shared/map.js`.
